@@ -13,8 +13,8 @@ describe CloudModel::Workers::Components::PhpMysqlComponentWorker do
       allow(subject).to receive :chroot!
     end
 
-    it 'should apt-get mariadb client' do
-      expect(subject).to receive(:chroot!).with('/tmp/build', 'apt-get install php-mysql -y', 'Failed to install php mysql module')
+    it 'should apt-get mariadb php module' do
+      expect(subject).to receive(:chroot!).with('/tmp/build', 'apt-get install php7.4-mysql -y', 'Failed to install php mysql module')
 
       subject.build '/tmp/build'
     end
