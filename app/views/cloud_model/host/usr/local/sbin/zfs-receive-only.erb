@@ -2,7 +2,8 @@
 # Forced command for the CloudModel ZFS sync key (see /root/.ssh/authorized_keys).
 #
 # Another host holding the sync key may do exactly one thing here: receive a
-# build volume into the build dataset tree, plus the `zfs create -p` / `zfs
+# build volume into the build dataset tree or a Ruby release into the Ruby
+# dataset tree, plus the `zfs create -p` / `zfs
 # list` of the parent that a receive needs. Everything else is refused. The
 # request arrives in SSH_ORIGINAL_COMMAND; it is parsed, validated and
 # re-issued with fixed flags — never evaluated as a shell string.
@@ -10,6 +11,7 @@ set -eu
 
 cmd="${SSH_ORIGINAL_COMMAND:-}"
 build_root="<%= CloudModel.config.build_dataset %>"
+ruby_root="<%= CloudModel.config.ruby_dataset %>"
 
 case "$cmd" in
   "zfs receive -u -F "*) op=receive; ds="${cmd#zfs receive -u -F }" ;;
@@ -29,11 +31,12 @@ case "$ds" in
     ;;
 esac
 
-# Only inside the build dataset tree (the root itself for `create`/`list`).
+# Only inside the build or Ruby dataset tree (the root itself for
+# `create`/`list`).
 case "$ds" in
-  "$build_root"|"$build_root"/*) ;;
+  "$build_root"|"$build_root"/*|"$ruby_root"|"$ruby_root"/*) ;;
   *)
-    echo "zfs-receive-only: dataset outside ${build_root}: ${ds}" >&2
+    echo "zfs-receive-only: dataset outside ${build_root} and ${ruby_root}: ${ds}" >&2
     exit 2
     ;;
 esac
