@@ -19,6 +19,9 @@ describe CloudModel::Mixins::ZfsDatasetSync do
     allow(source).to receive(:exec).and_return([false, ''])
     allow(target).to receive(:exec).with(/zfs list -H -o name -t snapshot/).and_return([false, "dataset does not exist\n"])
     allow(source).to receive(:exec).with(/zfs list -H -o name -t snapshot/).and_return([true, "guests/build/type1/tmpl1@ready\n"])
+    # the target's host key, read over the controller's connection, pinned on the source
+    allow(target).to receive(:exec).with('cat /etc/ssh/ssh_host_ed25519_key.pub').and_return([true, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKey root@deployhost\n"])
+    allow(source).to receive(:exec).with(/cloudmodel_peer_known_hosts/).and_return([true, ''])
   end
 
   describe '#zfs_send_args (full vs incremental)' do
@@ -125,11 +128,32 @@ describe CloudModel::Mixins::ZfsDatasetSync do
         ).ordered
         expect(syncer).to receive(:local_exec!).with(
           "ssh -i /data/keys/id_rsa root@10.42.0.1 'zfs send -p guests/build/type1/tmpl1@ready | " \
-          "ssh -i /root/.ssh/zfs_sync -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@10.42.0.2 \"zfs receive -u -F guests/build/type1/tmpl1\"'",
+          "ssh -i /root/.ssh/zfs_sync -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/cloudmodel_peer_known_hosts " \
+          "-o HostKeyAlgorithms=ssh-ed25519 root@10.42.0.2 \"zfs receive -u -F guests/build/type1/tmpl1\"'",
           'Failed to sync build volume guests/build/type1/tmpl1 from buildhost to deployhost (direct)'
         ).ordered
 
         expect(syncer.sync_zfs_dataset!(source, target, 'guests/build/type1/tmpl1')).to eq true
+      end
+
+      it 'pins the target´s host key as the controller sees it on the source first (a reinstalled host has a new one)' do
+        expect(source).to receive(:exec).with(
+          "umask 077; touch /root/.ssh/cloudmodel_peer_known_hosts && ssh-keygen -R 10.42.0.2 -f /root/.ssh/cloudmodel_peer_known_hosts >/dev/null 2>&1; " \
+          "rm -f /root/.ssh/cloudmodel_peer_known_hosts.old; echo '10.42.0.2 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKey' >> /root/.ssh/cloudmodel_peer_known_hosts"
+        ).and_return([true, ''])
+        expect(syncer).to receive(:local_exec!).with(/zfs list/, anything).ordered
+        expect(syncer).to receive(:local_exec!).with(/UserKnownHostsFile=\/root\/.ssh\/cloudmodel_peer_known_hosts/, /\(direct\)/).ordered
+
+        syncer.sync_zfs_dataset! source, target, 'guests/build/type1/tmpl1'
+      end
+
+      it 'takes the controller route when the target´s host key cannot be read' do
+        allow(target).to receive(:exec).with('cat /etc/ssh/ssh_host_ed25519_key.pub').and_return([false, 'No such file'])
+        expect(source).not_to receive(:exec).with(/cloudmodel_peer_known_hosts/)
+        expect(syncer).to receive(:local_exec!).with(/^ssh -C .* 'zfs list/, anything).ordered
+        expect(syncer).to receive(:local_exec!).with(/^ssh -C .* 'zfs send .*' \| ssh -C .* 'zfs receive/, anything).ordered
+
+        syncer.sync_zfs_dataset! source, target, 'guests/build/type1/tmpl1'
       end
 
       it 'sends the given snapshot (versioned web image artifacts)' do

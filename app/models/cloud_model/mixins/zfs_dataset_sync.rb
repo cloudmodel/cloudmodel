@@ -27,6 +27,12 @@ module CloudModel
       # commands; this is the whole character set they may use.
       ZFS_NAME = /\A[A-Za-z0-9._\/-]+(@[A-Za-z0-9._-]+)?\z/
 
+      # Host keys of the sync peers as the controller saw them. Each direct
+      # sync writes the target's key here on the source first, so the peer hop
+      # never trusts the source's own known_hosts — which goes stale as soon
+      # as a host is reinstalled and then refuses every sync to it.
+      PEER_KNOWN_HOSTS = '/root/.ssh/cloudmodel_peer_known_hosts'.freeze
+
       # @param source_host [CloudModel::Host] host that has the snapshot
       # @param target_host [CloudModel::Host] host to receive it
       # @param dataset [String] ZFS dataset name the snapshot is received into
@@ -42,7 +48,8 @@ module CloudModel
 
         send_args = zfs_send_args source_host, target_host, dataset, snapshot
 
-        if direct_zfs_sync?(source_host, target_host) or provision_zfs_sync_key!(source_host, target_host)
+        if (direct_zfs_sync?(source_host, target_host) or provision_zfs_sync_key!(source_host, target_host)) and
+            pin_peer_host_key(source_host, target_host)
           sync_zfs_dataset_direct! source_host, target_host, dataset, send_args
         else
           sync_zfs_dataset_via_controller! source_host, target_host, dataset, send_args
@@ -72,6 +79,27 @@ module CloudModel
           end
         end
         direct_zfs_sync? source_host, target_host
+      end
+
+      # Reads the target's ed25519 host key over the controller's own
+      # connection (verified against the controller's known_hosts) and pins
+      # it for the target's private address in {PEER_KNOWN_HOSTS} on the
+      # source, replacing whatever was pinned before.
+      # @return [Boolean] false if the key could not be read or written — the
+      #   sync then takes the controller route
+      def pin_peer_host_key(source_host, target_host)
+        address = target_host.private_address.to_s
+        return false unless address =~ /\A[0-9A-Fa-f.:]+\z/
+
+        success, key = target_host.exec 'cat /etc/ssh/ssh_host_ed25519_key.pub'
+        type, blob = key.to_s.split
+        return false unless success and type == 'ssh-ed25519' and blob.to_s =~ /\A[A-Za-z0-9+\/]+=*\z/
+
+        file = PEER_KNOWN_HOSTS
+        pinned, out = source_host.exec "umask 077; touch #{file} && ssh-keygen -R #{address} -f #{file} >/dev/null 2>&1; " \
+          "rm -f #{file}.old; echo '#{address} ssh-ed25519 #{blob}' >> #{file}"
+        Rails.logger.warn "ZfsDatasetSync: could not pin the host key of #{target_host.name} on #{source_host.name}: #{out}" unless pinned
+        pinned
       end
 
       # Snapshots of `dataset` on `host`, oldest first (nil if the dataset
@@ -138,7 +166,8 @@ module CloudModel
         local_exec! "#{controller_ssh(target_host)} 'zfs list #{parent_dataset} >/dev/null 2>&1 || zfs create -p #{parent_dataset}'",
           "Failed to create parent dataset on #{target_host.name}"
 
-        peer_ssh = "ssh -i #{CloudModel::ZfsSyncKey::REMOTE_KEY_PATH} -o BatchMode=yes -o StrictHostKeyChecking=accept-new root@#{target_host.private_address}"
+        peer_ssh = "ssh -i #{CloudModel::ZfsSyncKey::REMOTE_KEY_PATH} -o BatchMode=yes " \
+          "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=#{PEER_KNOWN_HOSTS} -o HostKeyAlgorithms=ssh-ed25519 root@#{target_host.private_address}"
         local_exec! "#{controller_ssh(source_host)} 'zfs send #{send_args} | #{peer_ssh} \"zfs receive -u -F #{dataset}\"'",
           "Failed to sync build volume #{dataset} from #{source_host.name} to #{target_host.name} (direct)"
       end
