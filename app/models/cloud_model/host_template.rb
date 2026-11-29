@@ -20,6 +20,12 @@ module CloudModel
     #   @return [String] CPU architecture, e.g. `"amd64"`
     field :arch, type: String
 
+    # @!attribute [rw] virtualizer
+    #   @return [String, nil] container manager installed in the template,
+    #     `"lxd"` or `"incus"` (see Host::VIRTUALIZERS); nil on templates built
+    #     before the field, which all carry LXD
+    field :virtualizer, type: String
+
     # @!attribute [r] templates
     #   @return [Array<CloudModel::GuestTemplate>] guest templates derived from this host template
     has_many :templates, class_name: "CloudModel::GuestTemplate"
@@ -60,7 +66,16 @@ module CloudModel
     # @param host [CloudModel::Host]
     # @return [CloudModel::HostTemplate]
     def self.new_template_to_build host
-      CloudModel::HostTemplate.create arch: host.arch
+      CloudModel::HostTemplate.create arch: host.arch, os_version: host.effective_os_version, virtualizer: host.virtualizer
+    end
+
+    # Finished templates a host can be deployed from: same arch, same OS,
+    # same container manager (templates from before the virtualizer field
+    # carry LXD).
+    # @param host [CloudModel::Host]
+    def self.useable_for host
+      virtualizers = host.virtualizer == 'lxd' ? ['lxd', nil] : [host.virtualizer]
+      where(arch: host.arch, os_version: host.effective_os_version, :virtualizer.in => virtualizers, build_state_id: 0xf0)
     end
 
     # Creates a new record and immediately triggers a synchronous build.
@@ -81,7 +96,7 @@ module CloudModel
         return false
       end
 
-      update_attributes build_state: :pending, arch: host.arch
+      update_attributes build_state: :pending, arch: host.arch, os_version: host.effective_os_version, virtualizer: host.virtualizer
       reset_live_log
 
       begin
@@ -116,11 +131,11 @@ module CloudModel
     end
 
     # Returns the most recently finished template for the host's architecture,
-    # building a new one synchronously if none exists.
+    # OS and container manager, building a new one synchronously if none exists.
     # @param host [CloudModel::Host]
     # @return [CloudModel::HostTemplate]
     def self.last_useable(host, options={})
-      template = self.where(arch: host.arch, build_state_id: 0xf0).last
+      template = useable_for(host).last
       unless template
         template = new_template_to_build host
         # No pending pre-set here: build! guards on buildable? and a pending

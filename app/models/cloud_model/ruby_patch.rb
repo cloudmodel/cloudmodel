@@ -289,7 +289,7 @@ module CloudModel
       host = guest.host
       unless installed? inv
         mountpoint = volume_on(host, os, arch).mountpoint
-        host.exec! "tar -C #{mountpoint.shellescape} -cf - rubies gems environments wrappers | /usr/bin/lxc exec #{guest.current_lxd_container.name.shellescape} -- tar -C #{RVM_PATH} -xf -",
+        host.exec! "tar -C #{mountpoint.shellescape} -cf - rubies gems environments wrappers | #{host.lxc_path} exec #{guest.current_lxd_container.name.shellescape} -- tar -C #{RVM_PATH} -xf -",
           "unpacking the ruby into #{guest.name} failed"
       end
       guest.exec! "bash -c #{switch_script(inv).shellescape}", "switching #{guest.name} to #{ruby_name} failed"

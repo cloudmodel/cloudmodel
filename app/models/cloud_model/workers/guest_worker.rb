@@ -101,9 +101,9 @@ module CloudModel
 
         mountpoint = CloudModel::RubyRelease.mountpoint os, arch
         comment_sub_step "Attach #{mountpoint} read-only at #{CloudModel::Workers::Mixins::RubyLayout::GUEST_MOUNT}"
-        success, _ = host.exec "lxc config device get #{@lxc.name.shellescape} #{RUBY_DEVICE} source"
+        success, _ = host.exec "#{host.lxc_bin} config device get #{@lxc.name.shellescape} #{RUBY_DEVICE} source"
         unless success
-          host.exec! "lxc config device add #{@lxc.name.shellescape} #{RUBY_DEVICE} disk source=#{mountpoint.shellescape} path=#{CloudModel::Workers::Mixins::RubyLayout::GUEST_MOUNT} readonly=true",
+          host.exec! "#{host.lxc_bin} config device add #{@lxc.name.shellescape} #{RUBY_DEVICE} disk source=#{mountpoint.shellescape} path=#{CloudModel::Workers::Mixins::RubyLayout::GUEST_MOUNT} readonly=true",
             'Failed to attach the ruby dataset'
         end
       end

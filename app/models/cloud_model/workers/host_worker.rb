@@ -36,7 +36,7 @@ module CloudModel
         # Configure fstab
         #
 
-        render_to_remote '/cloud_model/host/etc/fstab', "#{root}/etc/fstab", host: @host, timestamp: @timestamp, swap_disks: @host.system_disks.map{|d| disk_partition_device d, 2}
+        render_to_remote '/cloud_model/host/etc/fstab', "#{root}/etc/fstab", host: @host, timestamp: @timestamp, swap_disks: @host.system_disks.map{|d| stable_swap_device d}
       end
 
       def config_zfs
@@ -45,7 +45,7 @@ module CloudModel
         # memory into swap. Applies on the reboot that concludes the deploy.
         #
         mkdir_p "#{root}/etc/modprobe.d"
-        render_to_remote '/cloud_model/host/etc/modprobe.d/zfs', "#{root}/etc/modprobe.d/zfs.conf", host: @host
+        render_to_remote '/cloud_model/host/etc/modprobe_d/zfs', "#{root}/etc/modprobe.d/zfs.conf", host: @host
       end
 
       # The controller's own key pair for reaching hosts as root
@@ -291,11 +291,41 @@ module CloudModel
           raise "Partition number must be a positive integer value. First partition is 1."
         end
 
-        if device =~ /\A[sh]d/
+        # A system disk may be given by its stable link below /dev
+        # (disk/by-id/ata-<model>_<serial>), whose partitions are "-partN".
+        if device =~ %r{\Adisk/by-}
+          "#{device}-part#{number}"
+        elsif device =~ /\A[sh]d/
           "#{device}#{number}"
         else
           "#{device}p#{number}"
         end
+      end
+
+      # Disk names are not stable across boots (the rescue system and the
+      # installed one may enumerate sdX differently), so what the installed
+      # system acts on by itself — the guests pool created on first boot and
+      # the swap — is addressed by id. Falls back to the plain name where the
+      # device has no such link (e.g. virtual disks).
+      # @param partition [String] e.g. "sda7"
+      # @return [String] e.g. "/dev/disk/by-id/ata-<model>_<serial>-part7"
+      def stable_partition_path partition
+        success, links = @host.exec "udevadm info --query=symlink --name=/dev/#{partition.shellescape}"
+        if success
+          link = links.to_s.split.grep(%r{\Adisk/by-id/(ata|nvme|scsi)-}).reject { |l| l =~ /nvme-eui|nvme-nvme/ }.sort.first
+          return "/dev/#{link}" if link
+        end
+        partition
+      end
+
+      # @param device [String] system disk, e.g. "sda"
+      # @return [String] fstab device of its swap partition relative to /dev,
+      #   by UUID when mkswap has written one
+      def stable_swap_device device
+        partition = disk_partition_device device, 2
+        success, uuid = @host.exec "blkid -s UUID -o value /dev/#{partition.shellescape}"
+        uuid = uuid.to_s.strip
+        success && uuid =~ /\A[0-9a-f-]+\z/i ? "disk/by-uuid/#{uuid}" : partition
       end
 
       def init_raid_device md_data, md
@@ -305,7 +335,10 @@ module CloudModel
           comment_sub_step "Init RAID device #{md[:device]} for #{md[:name]}", indent: 4
           devs = @host.system_disks.map{|dev| "/dev/#{disk_partition_device dev, md[:partition]}"}
           @host.exec "mdadm --zero-superblock #{devs * ' '}"
-          @host.exec "mdadm --create -e1 -f /dev/#{md[:device]} --level=1 --raid-devices=#{devs.size} #{devs * ' '}"
+          # --run: mdadm >= 4.x asks "Continue creating array?" despite -f
+          # (e.g. for boot-device metadata) and an exec without a terminal
+          # would wait for that answer forever.
+          @host.exec "mdadm --create -e1 -f --run /dev/#{md[:device]} --level=1 --raid-devices=#{devs.size} #{devs * ' '}"
         end
       end
 
@@ -367,11 +400,11 @@ module CloudModel
         @host.exec 'mkdir -p /cloud'
         @host.exec! 'mount /dev/md1 /cloud', 'Failed to mount cloud filesystem'
 
-        comment_sub_step 'Format lxd array'
+        comment_sub_step "Format #{@host.virtualizer} array"
 
-        @host.exec! 'mkfs.ext4 /dev/md4', 'Failed to create lxd filesystem'
-        @host.exec 'mkdir -p /var/lib/lxd'
-        @host.exec! 'mount /dev/md4 /var/lib/lxd', 'Failed to mount lxd filesystem'
+        @host.exec! 'mkfs.ext4 /dev/md4', "Failed to create #{@host.virtualizer} filesystem"
+        @host.exec "mkdir -p #{@host.virtualizer_dir}"
+        @host.exec! "mount /dev/md4 #{@host.virtualizer_dir}", "Failed to mount #{@host.virtualizer} filesystem"
       end
 
       def ensure_cloud_filesystem
@@ -399,7 +432,7 @@ module CloudModel
 
       def make_deploy_root
         # Recursive unmount: a retry after a failed deploy leaves the deploy
-        # root mounted with the lxd volume (md4) nested at var/lib/lxd, so a
+        # root mounted with the lxd/incus volume (md4) nested below var/lib, so a
         # plain `umount #{root}` would fail busy and leave the device mounted
         # (mkfs then refuses). -R unmounts the nested mount first.
         @host.exec "umount -R #{root}"
@@ -408,8 +441,8 @@ module CloudModel
 
         @host.exec! "mkfs.ext4 #{deploy_root_device}", "Failed to create system fs"
         @host.exec! "mount #{deploy_root_device} #{root}", "Failed to mount system fs"
-        mkdir_p "#{root}/var/lib/lxd"
-        @host.exec! "mount /dev/md4 #{root}/var/lib/lxd", "Failed to mount system fs"
+        mkdir_p "#{root}#{@host.virtualizer_dir}"
+        @host.exec! "mount /dev/md4 #{root}#{@host.virtualizer_dir}", "Failed to mount system fs"
       end
 
       def use_last_deploy_root
@@ -441,12 +474,20 @@ module CloudModel
         mkdir_p "#{root}/inst"
       end
 
+      # The Incus initialisation guest_zpool.service applies on first boot.
+      def render_incus_preseed
+        return unless @host.incus?
+        mkdir_p "#{root}/etc/cloud_model"
+        render_to_remote "/cloud_model/host/etc/cloud_model/incus_preseed", "#{root}/etc/cloud_model/incus_preseed.yaml", host: @host
+      end
+
       def render_guest_zpool_service
         # Init zfspool on first boot if needed
         #comment_sub_step 'render guest_zpool service'
-        render_to_remote "/cloud_model/host/etc/systemd/system/guest_zpool.service", "#{root}/etc/systemd/system/guest_zpool.service", guests_init_string: "mirror #{@host.system_disks.map{|d| disk_partition_device d, 7} * ' '}", host: @host
+        render_to_remote "/cloud_model/host/etc/systemd/system/guest_zpool.service", "#{root}/etc/systemd/system/guest_zpool.service", guests_init_string: "mirror #{@host.system_disks.map{|d| stable_partition_path disk_partition_device(d, 7)} * ' '}", host: @host
+        render_incus_preseed
         mkdir_p "#{root}/etc/systemd/system/basic.target.wants"
-        chroot! root, "ln -s /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
+        chroot! root, "ln -sf /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
       end
 
       def config_deploy_root
@@ -457,6 +498,13 @@ module CloudModel
         render_to_remote "/cloud_model/host/etc/systemd/system/network.service", "#{root}/etc/systemd/system/network.service", host: @host
         chroot root, "ln -sf /etc/systemd/system/network.service /etc/systemd/system/multi-user.target.wants/"
         render_to_remote "/cloud_model/support/etc/systemd/resolved.conf", "#{root}/etc/systemd/resolved.conf", host: @host
+        # Without systemd-resolved (a separate package from Debian 12 on, not
+        # in the host template) /etc/resolv.conf is whatever debootstrap
+        # copied — the stub of the build host. Write the servers directly.
+        unless @host.exec("test -x #{root}/usr/lib/systemd/systemd-resolved -o -x #{root}/lib/systemd/systemd-resolved").first
+          @host.exec "rm -f #{root}/etc/resolv.conf"
+          render_to_remote "/cloud_model/host/etc/resolve_conf", "#{root}/etc/resolv.conf", 0644, host: @host
+        end
         #chroot! root, "systemd-resolve -i eth0#{CloudModel.config.dns_servers.each{|dns_server| " --set-dns #{dns_server}"}} ", "Failed to set DNS Servers"
 
         comment_sub_step 'config hostname and machine info'
@@ -490,9 +538,12 @@ module CloudModel
         # Same reason: the host template may predate the feature.
         refresh_unattended_upgrades root, role: :host
 
-        comment_sub_step 'config lxd bridge network'
+        unless @host.incus?
+          # Incus has no lxd-bridge; lxdbr0 is created by guest_zpool.service
+          comment_sub_step 'config lxd bridge network'
 
-        render_to_remote "/cloud_model/host/etc/default/lxd-bridge", "#{root}/etc/default/lxd-bridge", host: @host
+          render_to_remote "/cloud_model/host/etc/default/lxd-bridge", "#{root}/etc/default/lxd-bridge", host: @host
+        end
 
         comment_sub_step 'config tinc vpn hosts'
 
@@ -589,6 +640,9 @@ module CloudModel
         rescue
           print " (old ssh keys not found)"
         end
+
+        # Lets zfs-import-cache import the pools on the first boot already
+        @host.exec "mkdir -p #{root}/etc/zfs && cp -a /etc/zfs/zpool.cache #{root}/etc/zfs/zpool.cache"
       end
 
       def sync_inst_images
@@ -643,6 +697,10 @@ module CloudModel
             ['Prepare volume for new system', :make_deploy_root, on_skip: :use_last_deploy_root],
             ['Populate volume with new system image', :populate_deploy_root],
             ['Config new system', :config_deploy_root],
+            # The new root has neither the pool service nor a zpool.cache:
+            # without them the pools (and with them every guest) would not be
+            # imported on boot (zfs-import-scan is disabled by default).
+            ['Render guest_zpool.service', :render_guest_zpool_service],
             ['Copy crypto keys from old system', :copy_keys],
             ['Write boot config and reboot', :boot_deploy_root],
           ]

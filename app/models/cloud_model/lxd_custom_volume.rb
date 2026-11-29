@@ -153,7 +153,7 @@ module CloudModel
     end
 
     def host_path
-      "/var/lib/lxd/storage-pools/#{pool.shellescape}/custom/#{name}/"
+      "#{host.virtualizer_dir}/storage-pools/#{pool.shellescape}/custom/#{name}/"
     end
 
     # Backup
@@ -560,11 +560,11 @@ module CloudModel
     end
 
     def lxc command
-      host.exec "lxc #{command}"
+      host.exec host.lxc_command(command)
     end
 
     def lxc! command, error
-      host.exec! "lxc #{command}", error
+      host.exec! host.lxc_command(command), error
     end
   end
 end

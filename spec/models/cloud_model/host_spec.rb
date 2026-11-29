@@ -23,6 +23,61 @@ describe CloudModel::Host do
   it { expect(subject).to have_field(:mac_address_prefix).of_type String }
   it { expect(subject).to have_field(:system_disks).of_type(Array).with_default_value_of ['sda', 'sdb'] }
   it { expect(subject).to embed_many(:extra_zpools).of_type CloudModel::Zpool }
+  it { expect(subject).to have_field(:os_version).of_type String }
+  it { expect(subject).to have_field(:virtualizer).of_type(String).with_default_value_of 'lxd' }
+
+  describe 'virtualizer' do
+    it 'uses the LXD CLI and state directory by default' do
+      expect(subject.incus?).to eq false
+      expect(subject.lxc_bin).to eq 'lxc'
+      expect(subject.lxc_path).to eq '/usr/bin/lxc'
+      expect(subject.lxc_command('list')).to eq 'lxc list'
+      expect(subject.virtualizer_dir).to eq '/var/lib/lxd'
+    end
+
+    it 'uses the Incus CLI and state directory on an Incus host' do
+      subject.virtualizer = 'incus'
+      expect(subject.incus?).to eq true
+      expect(subject.lxc_bin).to eq 'incus'
+      expect(subject.lxc_path).to eq '/usr/bin/incus'
+      expect(subject.lxc_command('list --format yaml')).to eq 'incus list --format yaml'
+      expect(subject.virtualizer_dir).to eq '/var/lib/incus'
+    end
+
+    it 'defaults the host OS to the engine default' do
+      expect(subject.effective_os_version).to eq "debian-#{CloudModel.config.debian_version}"
+      subject.os_version = 'debian-13'
+      expect(subject.effective_os_version).to eq 'debian-13'
+    end
+
+    it 'knows where which virtualizer can be installed' do
+      expect(CloudModel::Host.virtualizer_available?('lxd', 'debian-12')).to eq true
+      expect(CloudModel::Host.virtualizer_available?('lxd', 'ubuntu-22.04')).to eq true
+      expect(CloudModel::Host.virtualizer_available?('lxd', 'debian-13')).to eq true
+      expect(CloudModel::Host.virtualizer_available?('incus', 'debian-13')).to eq true
+      expect(CloudModel::Host.virtualizer_available?('incus', 'debian-14')).to eq true
+      expect(CloudModel::Host.virtualizer_available?('incus', 'debian-12')).to eq false
+      expect(CloudModel::Host.virtualizer_available?('incus', 'ubuntu-24.04')).to eq false
+      expect(CloudModel::Host.virtualizer_available?('docker', 'debian-13')).to eq false
+    end
+
+    it 'rejects a virtualizer the host OS does not ship' do
+      subject.os_version = 'debian-12'
+      subject.virtualizer = 'incus'
+      subject.valid?
+      expect(subject.errors[:virtualizer]).to be_present
+
+      subject.os_version = 'debian-13'
+      subject.valid?
+      expect(subject.errors[:virtualizer]).to be_blank
+    end
+
+    it 'rejects an unknown virtualizer' do
+      subject.virtualizer = 'docker'
+      subject.valid?
+      expect(subject.errors[:virtualizer]).to be_present
+    end
+  end
   it { expect(subject).to accept_nested_attributes_for(:extra_zpools) }
 
   it { expect(subject).to have_enum(:stage).with_values(

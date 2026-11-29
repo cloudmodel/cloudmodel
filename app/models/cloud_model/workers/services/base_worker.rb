@@ -60,7 +60,7 @@ module CloudModel
             f.puts content
           end
 
-          host.exec!("lxc file push #{tmp_file.shellescape} #{@lxc.name}/#{remote_file.shellescape} -p --mode #{perm}", "Failed to upload #{remote_file}")
+          host.exec!("#{host.lxc_bin} file push #{tmp_file.shellescape} #{@lxc.name}/#{remote_file.shellescape} -p --mode #{perm}", "Failed to upload #{remote_file}")
           host.exec("rm #{tmp_file.shellescape}")
           true
         end

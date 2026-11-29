@@ -27,7 +27,7 @@ module CloudModel
           # Patch log4j config to set path to log
           @host.exec "sed -i 's/solr\.log=logs/solr.log=\/var\/solr\/log/' #{install_path.shellescape}/solr-#{solr_version}/server/resources/log4j.properties"
 
-          @host.exec!("lxc file push #{install_path.shellescape}/ #{@lxc.name}/ -p -r && rm -rf #{install_path.shellescape}", "Failed to upload SOLR Mirror to container")
+          @host.exec!("#{@host.lxc_bin} file push #{install_path.shellescape}/ #{@lxc.name}/ -p -r && rm -rf #{install_path.shellescape}", "Failed to upload SOLR Mirror to container")
 
           comment_sub_step "Deploy SOLR Config #{@model.deploy_solr_image.name}"
           temp_file_name = "#{config_path.shellescape}.tar.bz2"
@@ -44,7 +44,7 @@ module CloudModel
 
           # Pushed into the running container with the container's solr ids
           # (lxc file push maps them), not a raw host-range chown.
-          @host.exec!("lxc file push #{config_path.shellescape}/ #{@lxc.name}/var/ -p -r --uid 999 --gid 999 && rm -rf #{config_path.shellescape}", "Failed to upload SOLR Config to container")
+          @host.exec!("#{@host.lxc_bin} file push #{config_path.shellescape}/ #{@lxc.name}/var/ -p -r --uid 999 --gid 999 && rm -rf #{config_path.shellescape}", "Failed to upload SOLR Config to container")
 
           render_to_guest "/cloud_model/guest/etc/systemd/system/solr.service", "/etc/systemd/system/solr.service", 0755, guest: @guest, model: @model
         end

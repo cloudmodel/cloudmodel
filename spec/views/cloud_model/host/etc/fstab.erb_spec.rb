@@ -1,9 +1,16 @@
 require 'spec_helper'
 
 describe "cloud_model/host/etc/fstab", type: :view do
+  it 'mounts the md4 array at the Incus state directory on an Incus host' do
+    render template: subject, locals: {
+      host: CloudModel::Host.new(virtualizer: 'incus'), swap_disks: ['sda2']
+    }
+    expect(rendered).to include "/dev/md4                /var/lib/incus  ext4            noatime             0 0\n"
+  end
+
   it 'should render fstab with given swap disks' do
     render template: subject, locals: {
-      swap_disks: ['sda2', 'sdb2', 'nvme0n1p2']
+      host: CloudModel::Host.new, swap_disks: ['sda2', 'sdb2', 'nvme0n1p2']
     }
     expect(rendered).to eq <<~FSTAB
       # /etc/fstab: static file system information.

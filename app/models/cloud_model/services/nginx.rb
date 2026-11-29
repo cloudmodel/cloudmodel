@@ -544,8 +544,8 @@ module CloudModel
       def update_crt(options = {})
         if ssl_supported? and not ssl_certbot?
           puts "  - Updating nginx '#{name}' cert #{ssl_cert.name} on guest #{guest.name}" if options[:debug]
-          guest.host.exec!("echo '#{ssl_cert.crt}' | lxc file push - #{guest.current_lxd_container.name}/etc/nginx/ssl/#{guest.external_hostname}.crt", "Failed to copy crt")
-          guest.host.exec!("lxc exec #{guest.current_lxd_container.name} -- systemctl reload nginx", "Failed to reload nginx")
+          guest.host.exec!("echo '#{ssl_cert.crt}' | #{guest.host.lxc_bin} file push - #{guest.current_lxd_container.name}/etc/nginx/ssl/#{guest.external_hostname}.crt", "Failed to copy crt")
+          guest.host.exec!("#{guest.host.lxc_bin} exec #{guest.current_lxd_container.name} -- systemctl reload nginx", "Failed to reload nginx")
         end
       end
 

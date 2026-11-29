@@ -367,7 +367,7 @@ module CloudModel
           return false
         end
 
-        guest.host.exec! "lxc file pull #{guest.current_lxd_container.name.shellescape}#{guest_file} #{host_file.shellescape}", "Failed to pull forgejo dump from guest"
+        guest.host.exec! "#{guest.host.lxc_bin} file pull #{guest.current_lxd_container.name.shellescape}#{guest_file} #{host_file.shellescape}", "Failed to pull forgejo dump from guest"
         guest.host.sftp.download! host_file, "#{target}/forgejo-dump.zip"
 
         FileUtils.rm_f "#{backup_directory}/latest"

@@ -1,3 +1,8 @@
 #!/bin/bash
 echo "<<<lxd>>>"
-lxc list --format yaml
+# Incus hosts (Debian 13 on) have no lxc client; the output is the same.
+if command -v incus >/dev/null 2>&1; then
+  incus list --format yaml
+else
+  lxc list --format yaml
+fi

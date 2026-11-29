@@ -19,7 +19,7 @@ describe CloudModel::HostTemplate do
   ).with_default_value_of(:not_started) }
   it { expect(subject).to have_field(:build_last_issue).of_type(String) }
 
-  let(:host) { double CloudModel::Host, id: BSON::ObjectId.new, arch: 'MOS6502'}
+  let(:host) { double CloudModel::Host, id: BSON::ObjectId.new, arch: 'MOS6502', effective_os_version: 'debian-12', virtualizer: 'lxd'}
 
   describe '#buildable_build_states' do
     it 'should return buildable states' do
@@ -55,7 +55,7 @@ describe CloudModel::HostTemplate do
   describe '#new_template_to_build' do
     it 'should create new HostTemplateWorker' do
       template = double
-      expect(CloudModel::HostTemplate).to receive(:create).with(arch: 'MOS6502').and_return template
+      expect(CloudModel::HostTemplate).to receive(:create).with(arch: 'MOS6502', os_version: 'debian-12', virtualizer: 'lxd').and_return template
       expect(CloudModel::HostTemplate.new_template_to_build host).to eq template
     end
   end
@@ -174,17 +174,42 @@ describe CloudModel::HostTemplate do
     end
   end
 
+  describe '.useable_for' do
+    def finished attrs
+      CloudModel::HostTemplate.create!({arch: 'MOS6502', build_state: :finished}.merge(attrs))
+    end
+
+    it 'treats templates without a virtualizer as LXD ones of the same OS' do
+      unset = finished os_version: 'debian-12'
+      lxd = finished os_version: 'debian-12', virtualizer: 'lxd'
+      finished os_version: 'debian-13', virtualizer: 'incus'
+      finished os_version: 'debian-12', arch: 'amd64'
+
+      expect(subject.class.useable_for(host).to_a).to eq [unset, lxd]
+    end
+
+    it 'only offers Incus templates of the OS to an Incus host' do
+      incus_host = double CloudModel::Host, arch: 'MOS6502', effective_os_version: 'debian-13', virtualizer: 'incus'
+      finished os_version: 'debian-12'
+      finished os_version: 'debian-13', virtualizer: 'lxd'
+      incus = finished os_version: 'debian-13', virtualizer: 'incus'
+      finished os_version: 'debian-13', virtualizer: 'incus', build_state: :failed
+
+      expect(subject.class.useable_for(incus_host).to_a).to eq [incus]
+    end
+  end
+
   describe '#last_useable' do
     it 'should get latest finished template for given host arch' do
       template = double subject.class
-      expect(subject.class).to receive(:where).with(arch: 'MOS6502', build_state_id: 0xf0).and_return [template]
+      expect(subject.class).to receive(:useable_for).with(host).and_return [template]
       expect(subject.class.last_useable host).to eq template
     end
 
     it 'should build new template if non is found' do
       template = double subject.class
       options = double
-      expect(subject.class).to receive(:where).with(arch: 'MOS6502', build_state_id: 0xf0).and_return []
+      expect(subject.class).to receive(:useable_for).with(host).and_return []
       expect(subject.class).to receive(:new_template_to_build).with(host).and_return template
 
       # NO pending pre-set: build! guards on buildable? and a pending state
@@ -197,7 +222,7 @@ describe CloudModel::HostTemplate do
 
     it 'raises a clear error when the build was skipped or failed' do
       template = double subject.class
-      allow(subject.class).to receive(:where).and_return []
+      allow(subject.class).to receive(:useable_for).and_return []
       allow(subject.class).to receive(:new_template_to_build).and_return template
       allow(template).to receive(:build!).and_return false
       allow(template).to receive(:reload).and_return template

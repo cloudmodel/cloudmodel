@@ -146,6 +146,7 @@ de:
         not_published: "%{component} %{version} gibt es nicht für %{os} auf %{arch} (hier verfügbar: %{alternatives})"
         fleet_needs_mysql: braucht einen MySQL-Dienst im selben Gast (Fleet läuft nicht auf MariaDB)
         mysql_beside_mariadb: kann nicht in einem Gast mit MariaDB-Dienst laufen
+        not_available_on_os: "gibt es auf %{os_version} nicht (Incus ab Debian 13)"
         mariadb_beside_mysql: kann nicht in einem Gast mit MySQL-Dienst laufen
         fleet_needs_external_hostname: braucht einen Gast mit externer Adresse (ihr Hostname ist die Server-URL von Fleet)
 
@@ -341,6 +342,8 @@ de:
         private_network: VPN Netzwerk
         addresses: Subnetzwerke
         system_disks: Systemlaufwerke
+        os_version: Host-Betriebssystem
+        virtualizer: Container-Manager
         extra_zpools: Zusätzliche ZPools
         guests: Gastsysteme
         state: Status

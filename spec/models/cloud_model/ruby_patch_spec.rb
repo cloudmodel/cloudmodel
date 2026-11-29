@@ -1,7 +1,7 @@
 require 'spec_helper'
 
 describe CloudModel::RubyPatch do
-  let(:host) { double CloudModel::Host, name: 'host-a', arch: 'amd64' }
+  let(:host) { double CloudModel::Host, name: 'host-a', arch: 'amd64', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd' }
   let(:container) { double 'container', name: 'g-3' }
   let(:guest) { double CloudModel::Guest, name: 'web', host: host, os_version: 'debian-12', current_lxd_container: container }
   let(:out) { StringIO.new }
@@ -121,7 +121,7 @@ describe CloudModel::RubyPatch do
     end
 
     context 'with a build host and a finished template of the os/arch' do
-      let(:build_host) { double CloudModel::Host, name: 'build-host', arch: 'amd64' }
+      let(:build_host) { double CloudModel::Host, name: 'build-host', arch: 'amd64', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd' }
       let(:template_type) { double 'type', components: ['nginx', 'ruby@3.4'] }
       let(:template) { double CloudModel::GuestTemplate, id: 'tpl1', template_type: template_type }
       let(:worker) { double CloudModel::Workers::RvmRubyBuildWorker }
@@ -300,7 +300,7 @@ describe CloudModel::RubyPatch do
       end
 
       it 'fails the guests of a host whose sync fails and patches the others' do
-        other_host = double CloudModel::Host, name: 'host-b', arch: 'amd64'
+        other_host = double CloudModel::Host, name: 'host-b', arch: 'amd64', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'
         other_volume = double 'volume on host-b', dataset_name: dataset, mountpoint: mountpoint
         allow(CloudModel::BuildZfsVolume).to receive(:new).with(other_host, dataset, mountpoint: mountpoint).and_return other_volume
         other = double CloudModel::Guest, name: 'api', host: other_host, os_version: 'debian-12', current_lxd_container: double('c', name: 'api-1')

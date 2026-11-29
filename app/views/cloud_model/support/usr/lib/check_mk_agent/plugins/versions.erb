@@ -21,6 +21,8 @@ if command -v zfs >/dev/null 2>&1; then
   echo "zfs $(zfs version 2>/dev/null | head -1 | sed 's/^zfs-//')"
 fi
 
-if command -v lxc >/dev/null 2>&1; then
+if command -v incus >/dev/null 2>&1; then
+  echo "incus $(incus version 2>/dev/null | sed -n 's/^Server version: *//p')"
+elif command -v lxc >/dev/null 2>&1; then
   echo "lxd $(lxc version 2>/dev/null | sed -n 's/^Server version: *//p')"
 fi

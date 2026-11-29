@@ -55,11 +55,11 @@ module CloudModel
     # Command definitions
 
     def lxc command
-      host.exec "echo \"lxc #{command}\" | bash"
+      host.exec "echo \"#{host.lxc_command(command)}\" | bash"
     end
 
     def lxc! command, error
-      host.exec! "echo \"lxc #{command}\" | bash", error
+      host.exec! "echo \"#{host.lxc_command(command)}\" | bash", error
     end
 
     def ensure_template_is_set

@@ -105,7 +105,17 @@ describe CloudModel::Workers::HostTemplateWorker do
   describe '#install_kernel' do
     it 'should install linux kernel' do
       allow(subject).to receive(:ubuntu_arch).and_return('amd64')
+      allow(subject).to receive(:os_version).and_return('ubuntu-22.04')
       expect(subject).to receive(:chroot!).with('/cloud/build/host/test/', "apt-get install --install-recommends linux-image-amd64 -y", "Failed to install linux kernel")
+      expect(subject).not_to receive(:chroot!).with('/cloud/build/host/test/', /linux-headers/, anything)
+      subject.install_kernel
+    end
+
+    it 'adds the kernel headers on Debian so DKMS can build ZFS' do
+      allow(subject).to receive(:ubuntu_arch).and_return('amd64')
+      allow(subject).to receive(:os_version).and_return('debian-13')
+      expect(subject).to receive(:chroot!).with('/cloud/build/host/test/', "apt-get install --install-recommends linux-image-amd64 -y", "Failed to install linux kernel")
+      expect(subject).to receive(:chroot!).with('/cloud/build/host/test/', "apt-get install linux-headers-amd64 -y", "Failed to install linux headers")
       subject.install_kernel
     end
   end
@@ -162,7 +172,7 @@ describe CloudModel::Workers::HostTemplateWorker do
     end
 
     it 'should run build steps when pending' do
-      template = double 'template', build_state: :pending, id: 'tmpl42'
+      template = double 'template', build_state: :pending, id: 'tmpl42', virtualizer: nil
       allow(template).to receive(:update_attributes)
       allow(subject).to receive(:os_version).and_return('ubuntu-22.04')
       allow(subject).to receive(:download_path).and_return('/cloud/downloads')

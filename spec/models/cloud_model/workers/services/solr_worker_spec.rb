@@ -3,7 +3,7 @@
 require 'spec_helper'
 
 describe CloudModel::Workers::Services::SolrWorker do
-  let(:host) {double CloudModel::Host}
+  let(:host) {double CloudModel::Host, lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'}
   let(:guest) {double CloudModel::Guest, host: host}
   let(:lxc) {double CloudModel::LxdContainer, guest: guest, name: 'test-container'}
   let(:model) {CloudModel::Services::Solr.new}
