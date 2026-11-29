@@ -65,16 +65,15 @@ module CloudModel
       end
     end
 
-    # Host templates to keep: the newest finished ones per arch (hosts store no
-    # template reference — deploys always pick the newest finished).
+    # Host templates to keep: the newest finished ones per arch, OS and
+    # container manager (hosts store no template reference — deploys always
+    # pick the newest finished one of their kind, see HostTemplate.useable_for).
     def keep_host_template_ids
       @keep_host_template_ids ||= begin
-        ids = []
-        CloudModel::HostTemplate.where(build_state_id: 0xf0).distinct(:arch).each do |arch|
-          ids += CloudModel::HostTemplate.where(build_state_id: 0xf0, arch: arch)
-                     .desc(:_id).limit(keep_per_type).map(&:id)
-        end
-        ids.uniq
+        finished = CloudModel::HostTemplate.where(build_state_id: 0xf0).only(:id, :arch, :os_version, :virtualizer).to_a
+        finished.group_by { |t| [t.arch, t.os_version, t.virtualizer.presence || 'lxd'] }.values.flat_map do |group|
+          group.sort_by(&:id).reverse.first(keep_per_type).map(&:id)
+        end.uniq
       end
     end
 

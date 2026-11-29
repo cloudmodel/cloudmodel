@@ -83,7 +83,7 @@ module CloudModel
         def push_file_to_guest cname, template, dest, label
           tmp = "/tmp/cloud_model_checkmk_#{cname}_#{label}_#{SecureRandom.hex(4)}"
           render_to_remote template, tmp, 0755
-          host.exec! "lxc file push #{tmp.shellescape} #{"#{cname}#{dest}".shellescape} --uid 0 --gid 0 --mode 0755",
+          host.exec! "#{host.lxc_bin} file push #{tmp.shellescape} #{"#{cname}#{dest}".shellescape} --uid 0 --gid 0 --mode 0755",
             "Failed to push #{label} to #{cname}"
         ensure
           host.exec "rm -f #{tmp.shellescape}" if tmp

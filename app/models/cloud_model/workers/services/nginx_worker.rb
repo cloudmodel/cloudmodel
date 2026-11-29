@@ -192,7 +192,7 @@ module CloudModel
         # Attaches the cloned release read/write at releases/<id> in the container.
         def attach_web_release deploy_id, mount
           release_path = "#{@model.www_root}/releases/#{deploy_id}"
-          @host.exec! "lxc config device add #{@lxc.name.shellescape} #{web_device(deploy_id)} disk source=#{mount.shellescape} path=#{release_path.shellescape}",
+          @host.exec! "#{@host.lxc_bin} config device add #{@lxc.name.shellescape} #{web_device(deploy_id)} disk source=#{mount.shellescape} path=#{release_path.shellescape}",
             "Failed to attach web release"
         end
 
@@ -231,12 +231,12 @@ module CloudModel
           keep_ids = (release_ids.last(KEPT_WEB_RELEASES) + [current_deploy_id.to_s]).uniq
 
           if online
-            success, devices = @host.exec "lxc config device list #{@lxc.name.shellescape}"
+            success, devices = @host.exec "#{@host.lxc_bin} config device list #{@lxc.name.shellescape}"
             if success
               devices.to_s.split("\n").map(&:strip).each do |dev|
                 next unless dev.start_with? "#{WEB_DEVICE}-"
                 next if keep_ids.include? dev.delete_prefix("#{WEB_DEVICE}-")
-                @host.exec "lxc config device remove #{@lxc.name.shellescape} #{dev.shellescape}"
+                @host.exec "#{@host.lxc_bin} config device remove #{@lxc.name.shellescape} #{dev.shellescape}"
               end
             end
           end

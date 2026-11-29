@@ -371,8 +371,16 @@ describe CloudModel::LxdCustomVolume do
 
   describe 'host_path' do
     it 'should return path to volume mount on host' do
+      subject.guest = guest
       subject.name = 'some_guest-var-data'
       expect(subject.host_path).to eq '/var/lib/lxd/storage-pools/default/custom/some_guest-var-data/'
+    end
+
+    it 'should return the Incus storage path on an Incus host' do
+      host.update_attributes! virtualizer: 'incus', os_version: 'debian-13'
+      subject.guest = guest
+      subject.name = 'some_guest-var-data'
+      expect(subject.host_path).to eq '/var/lib/incus/storage-pools/default/custom/some_guest-var-data/'
     end
   end
 

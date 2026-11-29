@@ -1,7 +1,7 @@
 require 'spec_helper'
 
 describe CloudModel::Workers::Services::BaseWorker do
-  let(:host) {double CloudModel::Host}
+  let(:host) {double CloudModel::Host, lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'}
   let(:guest) {double CloudModel::Guest, host: host, deploy_path: '/var/lib/lxc/test/rootfs'}
   let(:lxc) {double CloudModel::LxdContainer, guest: guest}
   let(:model) {double 'ServiceModel', class: CloudModel::Services::Ssh}

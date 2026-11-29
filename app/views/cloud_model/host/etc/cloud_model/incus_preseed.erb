@@ -1,0 +1,34 @@
+# Incus initialisation of this host, applied by guest_zpool.service on boot
+# (incus admin init --preseed). The LXD hosts get the same result from
+# lxd init --auto plus the network commands in that unit; a preseed lets
+# Incus start with exactly this bridge instead of an incusbr0 of its own.
+config: {}
+networks:
+- name: lxdbr0
+  type: bridge
+  config:
+    ipv4.address: <%= host.private_address %>/<%= host.private_network.subnet %>
+    ipv4.nat: "true"
+    ipv6.address: none
+storage_pools:
+- name: default
+  driver: zfs
+  config:
+    source: guests
+<%- host.extra_zpools.each do |zpool| -%>
+- name: <%=raw zpool.name.to_json %>
+  driver: zfs
+  config:
+    source: <%=raw zpool.name.to_json %>
+<%- end -%>
+profiles:
+- name: default
+  devices:
+    root:
+      type: disk
+      path: /
+      pool: default
+    eth0:
+      type: nic
+      name: eth0
+      network: lxdbr0

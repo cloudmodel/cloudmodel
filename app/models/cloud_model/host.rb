@@ -103,6 +103,19 @@ module CloudModel
     field :arch, type: String, default: 'amd64'
     field :mac_address_prefix, type: String
     field :system_disks, type: Array, default: ['sda', 'sdb']
+
+    # OS of the host system itself (the HostTemplate it is deployed from);
+    # nil means the engine default ("debian-#{CloudModel.config.debian_version}").
+    field :os_version, type: String
+
+    # Container manager on the host. LXD for every host deployed so far;
+    # Incus from Debian 13 on (where it is the maintained one; Debian 13
+    # still carries the frozen LXD 5.0.2 as well). The CLI
+    # of both is the same for everything cloudmodel calls (init, config,
+    # file, exec, storage, network, list, image), only the binary and the
+    # state directory differ — see #lxc_bin and #virtualizer_dir.
+    VIRTUALIZERS = %w(lxd incus).freeze
+    field :virtualizer, type: String, default: 'lxd'
     field :zfs_arc_max, type: Integer # bytes; nil = auto, see #effective_zfs_arc_max
     # When the host-to-host ZFS sync key + forced command were last pushed
     # (see ZfsSyncKey); nil = volumes to/from this host still route through
@@ -157,6 +170,8 @@ module CloudModel
     validates :primary_address, presence: true
     validates :private_network, presence: true
     validates :mac_address_prefix, presence: true, uniqueness: true
+    validates :virtualizer, inclusion: {in: VIRTUALIZERS}
+    validate :virtualizer_available_on_os
 
     before_validation :generate_mac_address_prefix
 
@@ -538,6 +553,53 @@ module CloudModel
     # --empty` on LXD versions without it (see LxdContainer#init_empty_container).
     LXD_EMPTY_IMAGE_ALIAS = 'cloudmodel-empty'
 
+    # @return [String] OS of the host system, e.g. "debian-13"
+    def effective_os_version
+      os_version.presence || "debian-#{CloudModel.config.debian_version}"
+    end
+
+    # @return [Boolean] whether the host runs Incus instead of LXD
+    def incus?
+      virtualizer == 'incus'
+    end
+
+    # @return [String] the container manager's CLI as found in PATH
+    #   ("lxc" or "incus")
+    def lxc_bin
+      incus? ? 'incus' : 'lxc'
+    end
+
+    # @return [String] absolute path of the container manager's CLI (systemd
+    #   units, and where the PATH of a non-interactive shell is not trusted)
+    def lxc_path
+      "/usr/bin/#{lxc_bin}"
+    end
+
+    # @param command [String] arguments of the container manager's CLI
+    # @return [String] the full command line, e.g. "incus list"
+    def lxc_command command
+      "#{lxc_bin} #{command}"
+    end
+
+    # @return [String] the container manager's state directory (on md4)
+    def virtualizer_dir
+      incus? ? '/var/lib/incus' : '/var/lib/lxd'
+    end
+
+    # Incus is in no Debian release before 13 (bookworm only has it in
+    # backports); LXD is in every release the host templates are built from.
+    INCUS_MIN_DEBIAN = 13
+
+    # @return [Boolean] whether the given virtualizer can be installed on the OS
+    def self.virtualizer_available?(virtualizer, os_version)
+      debian = os_version.to_s[/\Adebian-(\d+)/, 1]&.to_i
+      case virtualizer.to_s
+      when 'incus' then !debian.nil? && debian >= INCUS_MIN_DEBIAN
+      when 'lxd' then true
+      else false
+      end
+    end
+
     # Makes sure the empty image is registered with this host's LXD and
     # returns its alias. The image is a metadata tarball (architecture from
     # the host kernel, which LXD accepts under its own alias names) plus a
@@ -545,7 +607,7 @@ module CloudModel
     # hundred bytes, imported once; every later init reuses it.
     # @return [String] the image alias
     def ensure_lxd_empty_image!
-      return LXD_EMPTY_IMAGE_ALIAS if exec("lxc image info #{LXD_EMPTY_IMAGE_ALIAS}", quiet: true).first
+      return LXD_EMPTY_IMAGE_ALIAS if exec(lxc_command("image info #{LXD_EMPTY_IMAGE_ALIAS}"), quiet: true).first
 
       exec! [
         'd=$(mktemp -d)',
@@ -554,7 +616,7 @@ module CloudModel
         'tar -czf metadata.tar.gz metadata.yaml',
         'mkdir rootfs',
         'tar -czf rootfs.tar.gz -C rootfs .',
-        "lxc image import metadata.tar.gz rootfs.tar.gz --alias #{LXD_EMPTY_IMAGE_ALIAS}",
+        lxc_command("image import metadata.tar.gz rootfs.tar.gz --alias #{LXD_EMPTY_IMAGE_ALIAS}"),
         'cd /',
         'rm -rf "$d"'
       ] * ' && ', "Failed to import the empty LXD image"
@@ -644,7 +706,7 @@ module CloudModel
 
     def live_lxc_info
       begin
-        success, result = exec('lxc list --format yaml')
+        success, result = exec(lxc_command('list --format yaml'))
         if success
           result = YAML.load(result, permitted_classes: [Symbol, Time])
 
@@ -777,6 +839,13 @@ module CloudModel
     end
 
     private
+    def virtualizer_available_on_os
+      return if errors.include?(:virtualizer)
+      unless self.class.virtualizer_available?(virtualizer, effective_os_version)
+        errors.add :virtualizer, :not_available_on_os, os_version: effective_os_version
+      end
+    end
+
     def set_mac_address_prefix
       generate_mac_address_prefix if mac_address_prefix.blank?
     end

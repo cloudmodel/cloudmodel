@@ -3,7 +3,7 @@ module CloudModel
     # Worker that builds {CloudModel::HostTemplate} images.
     #
     # Bootstraps a full host OS (Ubuntu/Debian), installs the Linux kernel,
-    # RAID/ZFS tools, LXD, tinc VPN, Exim mailer, check_mk monitoring agent,
+    # RAID/ZFS tools, LXD or Incus, tinc VPN, Exim mailer, check_mk monitoring agent,
     # and grub, then tarballs the result for use when provisioning bare-metal
     # or virtual hosts.
     class HostTemplateWorker < TemplateWorker
@@ -40,6 +40,12 @@ module CloudModel
         #chroot! build_path, "apt-get install zfs-dkms -y", "Failed to install zfs"
         chroot! build_path, "apt-get install zfs-initramfs -y", "Failed to install zfs"
 
+        # Admins' ssh clients send LANG/LC_* (e.g. de_DE.UTF-8); without the
+        # locales generated every login and script warns about it.
+        comment_sub_step 'Install locales'
+        chroot! build_path, "apt-get install locales -y", "Failed to install locales"
+        chroot! build_path, "sed -i -E 's/^# *(en_US.UTF-8|de_DE.UTF-8)/\\1/' /etc/locale.gen && locale-gen", "Failed to generate locales"
+
         comment_sub_step 'Install curl and nano'
         chroot! build_path, "apt-get install sudo curl nano -y", "Failed to install curl and nano"
         comment_sub_step 'Install debootstrap'
@@ -55,7 +61,9 @@ module CloudModel
         mkdir_p "#{build_path}/etc/systemd/system/basic.target.wants"
 
         comment_sub_step 'Setup NTP service'
-        chroot! build_path, "apt-get install ntp -y", "Failed to install ntp"
+        # ntpsec directly: "ntp" is only a transitional package to it on
+        # Debian 12 and gone on Debian 13.
+        chroot! build_path, "apt-get install ntpsec -y", "Failed to install ntpsec"
         chroot! build_path, "ln -s /lib/systemd/system/ntpsec.service /etc/systemd/system/basic.target.wants/ntpsec.service", "Failed to add ntp to autostart"
 
         comment_sub_step 'Setup Firewall service'
@@ -69,6 +77,27 @@ module CloudModel
         mkdir_p "#{build_path}/etc/systemd/system/tinc.service.wants"
         chroot! build_path, "ln -s /lib/systemd/system/tinc@.service /etc/systemd/system/tinc.service.wants/tinc@vpn.service", "Failed to add tinc to autostart"
         #chroot! build_path, "echo vpn >> /etc/tinc/nets.boot", "Failed to add vpn to boot networks of tinc"
+      end
+
+      def virtualizer
+        @template.virtualizer.presence || 'lxd'
+      end
+
+      def install_virtualizer
+        virtualizer == 'incus' ? install_incus : install_lxd
+      end
+
+      # Incus from Debian 13 on. Containers stay
+      # unprivileged: root gets the same subordinate id range Incus falls
+      # back to without one (1000000, 10^9 ids), written down so that
+      # installing uidmap later cannot leave Incus without a range.
+      def install_incus
+        chroot! build_path, "apt-get install incus lxcfs -y", "Failed to install Incus"
+        %w(subuid subgid).each do |file|
+          chroot! build_path, "grep -q '^root:' /etc/#{file} 2>/dev/null || echo 'root:1000000:1000000000' >> /etc/#{file}", "Failed to set root #{file} range"
+        end
+
+        render_to_remote "/cloud_model/host/etc/systemd/system/lxcfs.service", "#{build_path}/etc/systemd/system/lxcfs.service"
       end
 
       def install_lxd
@@ -112,6 +141,12 @@ module CloudModel
 
       def install_kernel
         chroot! build_path, "apt-get install --install-recommends linux-image-#{ubuntu_arch} -y", "Failed to install linux kernel"
+        # zfs-dkms builds the module against the headers of the installed
+        # kernel; Debian 13 no longer pulls them in, and without them DKMS
+        # only registers the module and the host boots without ZFS.
+        if os_version =~ /\Adebian-/
+          chroot! build_path, "apt-get install linux-headers-#{ubuntu_arch} -y", "Failed to install linux headers"
+        end
       end
 
       def install_grub
@@ -145,7 +180,7 @@ module CloudModel
           ["Install network utils", :install_network],
           ["Install SSH server", :install_ssh],
           ["Install tinc VPN server", :install_tinc],
-          ["Install LXD virtualizer", :install_lxd],
+          ["Install #{virtualizer == 'incus' ? 'Incus' : 'LXD'} virtualizer", :install_virtualizer],
           ["Install mailer (exim) for mail out", :install_exim],
           ["Install check_mk agent for monitoring", :install_check_mk_agent],
           ["Enable unattended security upgrades", :install_host_unattended_upgrades],

@@ -533,8 +533,16 @@ describe CloudModel::Guest do
   describe 'host_root_path' do
     it 'should return path to container rootfs on host' do
       allow(subject).to receive(:current_lxd_container).and_return double(name: 'some_guest-202004011337342')
+      subject.host = CloudModel::Host.new
 
       expect(subject.host_root_path).to eq "/var/lib/lxd/containers/some_guest-202004011337342/rootfs/"
+    end
+
+    it 'should return the Incus path on an Incus host' do
+      allow(subject).to receive(:current_lxd_container).and_return double(name: 'some_guest-202004011337342')
+      subject.host = CloudModel::Host.new virtualizer: 'incus'
+
+      expect(subject.host_root_path).to eq "/var/lib/incus/containers/some_guest-202004011337342/rootfs/"
     end
   end
 
@@ -1116,7 +1124,7 @@ describe CloudModel::Guest do
       allow(Socket).to receive(:tcp).and_raise(Errno::ECONNREFUSED)
       container = double 'container', name: 'test-1', blank?: false
       allow(subject).to receive(:current_lxd_container).and_return(container)
-      host = double 'host'
+      host = double 'host', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'
       allow(subject).to receive(:host).and_return(host)
       expect(host).to receive(:exec).with('lxc exec test-1 -- /usr/bin/check_mk_agent').and_return([true, "<<<check_mk>>>\n"])
 
@@ -1144,7 +1152,7 @@ describe CloudModel::Guest do
       allow(Socket).to receive(:tcp).and_raise(Errno::ECONNREFUSED)
       container = double 'container', name: 'test-1', blank?: false
       allow(subject).to receive(:current_lxd_container).and_return(container)
-      host = double 'host'
+      host = double 'host', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'
       allow(subject).to receive(:host).and_return(host)
       allow(host).to receive(:exec).and_return([false, 'error'])
 

@@ -265,15 +265,15 @@ module CloudModel
     end
 
     def exec command
-      host.exec "/usr/bin/lxc exec #{current_lxd_container.name.shellescape} -- #{command}"
+      host.exec "#{host.lxc_path} exec #{current_lxd_container.name.shellescape} -- #{command}"
     end
 
     def exec! command, message
-      host.exec! "/usr/bin/lxc exec #{current_lxd_container.name.shellescape} -- #{command}", message
+      host.exec! "#{host.lxc_path} exec #{current_lxd_container.name.shellescape} -- #{command}", message
     end
 
     def host_root_path
-      "/var/lib/lxd/containers/#{current_lxd_container.name}/rootfs/"
+      "#{host.virtualizer_dir}/containers/#{current_lxd_container.name}/rootfs/"
     end
 
     def certificates
@@ -640,7 +640,7 @@ module CloudModel
     def check_mk_agent_via_host
       container = current_lxd_container
       return [false, "Connection refused"] if container.blank?
-      success, result = host.exec "lxc exec #{container.name.shellescape} -- /usr/bin/check_mk_agent"
+      success, result = host.exec "#{host.lxc_bin} exec #{container.name.shellescape} -- /usr/bin/check_mk_agent"
       if success
         [true, result]
       else

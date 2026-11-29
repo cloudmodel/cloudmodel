@@ -425,6 +425,10 @@ describe CloudModel::Workers::HostWorker do
       expect(subject.disk_partition_device 'sda', 5).to eq "sda5"
     end
 
+    it 'should give partition links of disks given by id' do
+      expect(subject.disk_partition_device 'disk/by-id/ata-Micron_5200_MTFDDAK3T8TDC_191721A218FF', 7).to eq "disk/by-id/ata-Micron_5200_MTFDDAK3T8TDC_191721A218FF-part7"
+    end
+
     it 'should give nvme0 partion device names' do
       expect(subject.disk_partition_device 'nvme00n1', 5).to eq "nvme00n1p5"
     end
@@ -456,7 +460,7 @@ describe CloudModel::Workers::HostWorker do
       "mdadm --zero-superblock /dev/sda1 /dev/sdb1"
       )
       expect(host).to receive(:exec).with(
-      "mdadm --create -e1 -f /dev/md0 --level=1 --raid-devices=2 /dev/sda1 /dev/sdb1"
+      "mdadm --create -e1 -f --run /dev/md0 --level=1 --raid-devices=2 /dev/sda1 /dev/sdb1"
       )
       subject.init_raid_device '', name: 'boot', device: 'md0', partition: 1
     end
@@ -470,7 +474,7 @@ describe CloudModel::Workers::HostWorker do
       "mdadm --zero-superblock /dev/nvme11n1p3 /dev/nvme02n1p3"
       )
       expect(host).to receive(:exec).with(
-      "mdadm --create -e1 -f /dev/md4 --level=1 --raid-devices=2 /dev/nvme11n1p3 /dev/nvme02n1p3"
+      "mdadm --create -e1 -f --run /dev/md4 --level=1 --raid-devices=2 /dev/nvme11n1p3 /dev/nvme02n1p3"
       )
       subject.init_raid_device '', name: 'lxd', device: 'md4', partition: 3
     end
@@ -484,7 +488,7 @@ describe CloudModel::Workers::HostWorker do
       "mdadm --zero-superblock /dev/nvme11n1p3 /dev/nvme02n1p3 /dev/nvme03n1p3"
       )
       expect(host).to receive(:exec).with(
-      "mdadm --create -e1 -f /dev/md1 --level=1 --raid-devices=3 /dev/nvme11n1p3 /dev/nvme02n1p3 /dev/nvme03n1p3"
+      "mdadm --create -e1 -f --run /dev/md1 --level=1 --raid-devices=3 /dev/nvme11n1p3 /dev/nvme02n1p3 /dev/nvme03n1p3"
       )
       subject.init_raid_device '', name: 'cloud', device: 'md1', partition: 3
     end
@@ -498,7 +502,7 @@ describe CloudModel::Workers::HostWorker do
       "mdadm --zero-superblock /dev/sda1 /dev/sdb1"
       )
       expect(host).not_to receive(:exec).with(
-      "mdadm --create -e1 -f /dev/md0 --level=1 --raid-devices=2 /dev/sda1 /dev/sdb1"
+      "mdadm --create -e1 -f --run /dev/md0 --level=1 --raid-devices=2 /dev/sda1 /dev/sdb1"
       )
 
       md_data = <<-MDSTAT
@@ -718,13 +722,37 @@ describe CloudModel::Workers::HostWorker do
     end
   end
 
+  describe 'stable_partition_path' do
+    it 'prefers the by-id link of the disk model and serial' do
+      allow(host).to receive(:exec).with('udevadm info --query=symlink --name=/dev/sda7').and_return [true, "disk/by-id/wwn-0x500a0751-part7 disk/by-id/ata-Micron_5200_191721A218FF-part7 disk/by-partuuid/1234 disk/by-partlabel/guests\n"]
+      expect(subject.stable_partition_path 'sda7').to eq '/dev/disk/by-id/ata-Micron_5200_191721A218FF-part7'
+    end
+
+    it 'falls back to the plain name without a by-id link' do
+      allow(host).to receive(:exec).with('udevadm info --query=symlink --name=/dev/vdb7').and_return [true, "disk/by-partlabel/guests\n"]
+      expect(subject.stable_partition_path 'vdb7').to eq 'vdb7'
+    end
+  end
+
+  describe 'stable_swap_device' do
+    it 'addresses the swap partition by UUID' do
+      allow(host).to receive(:exec).with('blkid -s UUID -o value /dev/sda2').and_return [true, "57b604ea-df0c-4177-8a42-0159dff3d2cc\n"]
+      expect(subject.stable_swap_device 'sda').to eq 'disk/by-uuid/57b604ea-df0c-4177-8a42-0159dff3d2cc'
+    end
+
+    it 'falls back to the partition name without a UUID' do
+      allow(host).to receive(:exec).with('blkid -s UUID -o value /dev/nvme0n1p2').and_return [false, '']
+      expect(subject.stable_swap_device 'nvme0n1').to eq 'nvme0n1p2'
+    end
+  end
+
   describe 'render_guest_zpool_service' do
     it 'should render zpool init script to be started at first boot' do
       host.system_disks = ['sda', 'sdb']
 
       expect(subject).to receive(:render_to_remote).with "/cloud_model/host/etc/systemd/system/guest_zpool.service", "#{@root}/etc/systemd/system/guest_zpool.service", guests_init_string: "mirror sda7 sdb7", host: host
       expect(subject).to receive(:mkdir_p).with "#{@root}/etc/systemd/system/basic.target.wants"
-      expect(subject).to receive(:chroot!).with @root, "ln -s /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
+      expect(subject).to receive(:chroot!).with @root, "ln -sf /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
 
       subject.render_guest_zpool_service
     end
@@ -735,7 +763,7 @@ describe CloudModel::Workers::HostWorker do
 
       expect(subject).to receive(:render_to_remote).with "/cloud_model/host/etc/systemd/system/guest_zpool.service", "#{@root}/etc/systemd/system/guest_zpool.service", guests_init_string: "mirror nvme11n1p7 nvme02n1p7", host: host
       expect(subject).to receive(:mkdir_p).with "#{@root}/etc/systemd/system/basic.target.wants"
-      expect(subject).to receive(:chroot!).with @root, "ln -s /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
+      expect(subject).to receive(:chroot!).with @root, "ln -sf /etc/systemd/system/guest_zpool.service /etc/systemd/system/basic.target.wants/guest_zpool.service", "Failed to add guest_zpool to autostart"
 
       subject.render_guest_zpool_service
     end
@@ -758,6 +786,7 @@ describe CloudModel::Workers::HostWorker do
       allow(host).to receive(:sftp).and_return(sftp)
       allow(sftp).to receive(:upload!)
       allow(host).to receive(:system_disks).and_return(['sda'])
+      allow(host).to receive(:exec).with(/\Atest -x .*systemd-resolved/).and_return [true, '']
       subject.instance_variable_set(:@timestamp, Time.now)
       # pushes the host-to-host sync key into the deploy root
       expect(subject).to receive(:deploy_zfs_sync_key).with(@root)
@@ -828,6 +857,17 @@ describe CloudModel::Workers::HostWorker do
   end
 
   describe 'redeploy' do
+    it 'renders the pool service into the new root, which the template does not carry' do
+      allow(subject).to receive(:with_live_log_capture).and_yield
+      host.deploy_state = :pending
+      expect(subject).to receive(:run_steps) do |_type, steps, _options|
+        methods = steps.map { |step| step[1] }
+        expect(methods).to include :render_guest_zpool_service
+        expect(methods.index(:render_guest_zpool_service)).to be > methods.index(:config_deploy_root)
+      end
+      subject.redeploy
+    end
+
     it 'should return false if not pending' do
       allow(host).to receive(:deploy_state).and_return(:finished)
       expect(subject.redeploy).to eq false

@@ -117,7 +117,7 @@ module CloudModel
             tmp = "/tmp/cloud_model_apt_#{cname}_#{file}_#{SecureRandom.hex(4)}"
             begin
               render_to_remote "#{TEMPLATE_DIR}/#{file}", tmp, 0644, role: :guest
-              host.exec! "lxc file push #{tmp.shellescape} #{"#{cname}#{CONF_DIR}/#{file}".shellescape} --uid 0 --gid 0 --mode 0644",
+              host.exec! "#{host.lxc_bin} file push #{tmp.shellescape} #{"#{cname}#{CONF_DIR}/#{file}".shellescape} --uid 0 --gid 0 --mode 0644",
                 "Failed to push #{file} to #{cname}"
             ensure
               host.exec "rm -f #{tmp.shellescape}"

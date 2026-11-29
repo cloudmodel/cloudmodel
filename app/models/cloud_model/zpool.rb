@@ -36,7 +36,7 @@ module CloudModel
     # Creates an LXD storage pool backed by this ZFS pool on the host.
     # @return [Array(Boolean, String)] `[success, output]` from the SSH command
     def create_lxd_storage
-      host.exec "lxc storage create #{name.shellescape} zfs source=#{name.shellescape}"
+      host.exec "#{host.lxc_bin} storage create #{name.shellescape} zfs source=#{name.shellescape}"
     end
   end
 end

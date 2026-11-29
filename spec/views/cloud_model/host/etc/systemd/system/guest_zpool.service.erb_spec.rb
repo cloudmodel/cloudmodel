@@ -43,6 +43,21 @@ describe "cloud_model/host/etc/systemd/system/guest_zpool_service", type: :view 
     SERIVCE
   end
 
+  it 'should init Incus from the preseed on an Incus host' do
+    host = Factory.build :host, virtualizer: 'incus', os_version: 'debian-13', private_network_attributes: {ip: '10.42.23.1', subnet: 25}
+
+    render template: subject, locals: {
+      guests_init_string: "mirror sdc7 sdd7", host: host
+    }
+
+    expect(rendered).to include "After=network.target incus.service incus.socket\n"
+    expect(rendered).to include "ExecStartPre=-/sbin/zpool create guests mirror sdc7 sdd7\n"
+    expect(rendered).to include "ExecStartPre=-/bin/sh -c '/usr/bin/incus admin init --preseed < /etc/cloud_model/incus_preseed.yaml'\n"
+    expect(rendered).to include "ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.address #{host.private_address}/25\n"
+    expect(rendered).not_to include 'lxd init'
+    expect(rendered).not_to include '/usr/bin/lxc'
+  end
+
   it 'should init multiple ZFS pools' do
     host = Factory.build :host, private_network_attributes: {ip: '10.23.42.129', subnet: 25}, extra_zpools_attributes: [{name: "data", init_string: "mirror sda sdb"}]
 

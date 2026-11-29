@@ -17,7 +17,7 @@
 /dev/md0                /boot           ext2            noauto,noatime      0 0
 /dev/md2                /               ext4            noatime             0 0
 /dev/md1                /cloud          ext4            noatime             0 0
-/dev/md4                /var/lib/lxd    ext4            noatime             0 0
+/dev/md4                <%= host.virtualizer_dir.ljust(15, ' ') %> ext4            noatime             0 0
 # Snap LXD needs to be mounted on another location:
 # /dev/md4                /var/snap/lxd/common/lxd    ext4            noatime             0 0
 <%- swap_disks.each do |dev| -%>

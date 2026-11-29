@@ -4,7 +4,7 @@ require 'spec_helper'
 
 describe CloudModel::Workers::Mixins::CheckMkAgentGuestPlugins do
   let(:container) { double('lxd_container', name: 'guest-1') }
-  let(:host) { double('host') }
+  let(:host) { double('host', lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd') }
   let(:guest) { double('guest', name: 'guest-1', current_lxd_container: container) }
 
   # Exercise the mixin through a minimal worker exposing host/guest.
