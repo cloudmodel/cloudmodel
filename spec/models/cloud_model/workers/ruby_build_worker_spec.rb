@@ -50,4 +50,31 @@ describe CloudModel::Workers::RubyBuildWorker do
   it 'checks the built interpreter loads openssl, yaml, zlib and readline' do
     expect(subject.build_script).to include "/opt/ruby/ruby-3.4.13/bin/ruby -ropenssl -ryaml -rzlib -rreadline -e 'print RUBY_VERSION' | grep -qx 3.4.13"
   end
+
+  it 'leaves the source of a current line alone and installs no Bundler of its own' do
+    expect(subject.build_script).not_to match(/sed -i|gem install bundler/)
+  end
+
+  describe 'a 2.5 release' do
+    let(:release) { CloudModel::RubyRelease.new version: '2.5.9', os_version: 'ubuntu-22.04.4', arch: 'amd64' }
+    let(:index) { { '2.5.9' => { url: 'https://cache.ruby-lang.org/pub/ruby/2.5/ruby-2.5.9.tar.xz', sha256: 'a' * 64 } } }
+    let(:lines) { subject.build_script.split("\n") }
+
+    it 'fixes the openssl extension for OpenSSL 3 before configure, refusing a source without the text' do
+      configure = lines.index { |l| l.start_with? './configure' }
+      fixes = lines[lines.index('cd ruby-2.5.9') + 1...configure]
+      expect(fixes).to eq [
+        %q{grep -qF if\ try_compile\(\"\",\ flag\ \=\ \"-Werror\=deprecated-declarations\"\) ext/openssl/deprecation.rb},
+        %q{sed -i s/if\ try_compile\(\"\",\ flag\ \=\ \"-Werror\=deprecated-declarations\"\)/if\ false/ ext/openssl/deprecation.rb},
+        %q{grep -qF DefRSAConst\(SSLV23_PADDING\)\; ext/openssl/ossl_pkey_rsa.c},
+        %q{sed -i s/DefRSAConst\(SSLV23_PADDING\)\;// ext/openssl/ossl_pkey_rsa.c}
+      ]
+    end
+
+    it 'installs Bundler 1.17.3 into the release before the checks' do
+      install = lines.index '/opt/ruby/ruby-2.5.9/bin/gem install bundler -v 1.17.3 --no-document'
+      expect(install).to be > lines.index('make install')
+      expect(install).to be < lines.index('/opt/ruby/ruby-2.5.9/bin/bundle --version >/dev/null')
+    end
+  end
 end

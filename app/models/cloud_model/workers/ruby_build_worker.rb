@@ -15,6 +15,24 @@ module CloudModel
 
       BUILD_PACKAGES = %w(build-essential curl ca-certificates xz-utils bison libssl-dev libyaml-dev zlib1g-dev libffi-dev libreadline-dev libgdbm-dev libgmp-dev).freeze
 
+      # What an old line needs beyond configure and make on the current
+      # distributions. `fixes`: [file, text, replacement] edits of the
+      # source tree before configure, each refused when the text is not
+      # there; `bundler`: the Bundler installed into the release (Ruby ships
+      # one only from 2.6 on).
+      LINE_EXTRAS = {
+        # The openssl extension of 2.5 predates OpenSSL 3: its deprecation
+        # warnings must not be errors, and RSA_SSLV23_PADDING is gone (the
+        # change of RVM's opensslv30.patch for 2.5.9).
+        '2.5' => {
+          fixes: [
+            ['ext/openssl/deprecation.rb', 'if try_compile("", flag = "-Werror=deprecated-declarations")', 'if false'],
+            ['ext/openssl/ossl_pkey_rsa.c', 'DefRSAConst(SSLV23_PADDING);', '']
+          ],
+          bundler: '1.17.3'
+        }
+      }.freeze
+
       # @param host [CloudModel::Host] the build host for the release's arch
       # @param release [CloudModel::RubyRelease]
       # @param index [Hash, nil] the release index ({RubyRelease.index}),
@@ -76,14 +94,38 @@ module CloudModel
           "echo #{"#{source[:sha256]}  ruby.tar.xz".shellescape} | sha256sum -c -",
           'tar -xJf ruby.tar.xz',
           "cd #{release.name}",
+          *source_fixes,
           "./configure --prefix=#{release.guest_dir} --enable-shared --enable-load-relative --disable-install-doc --disable-install-rdoc",
           'make -j"$(nproc)"',
           'make install',
+          *bundler_install,
           # the result runs, finds its library and the extensions the apps need
           "#{release.guest_dir}/bin/ruby -ropenssl -ryaml -rzlib -rreadline -e 'print RUBY_VERSION' | grep -qx #{release.version.shellescape}",
           "#{release.guest_dir}/bin/gem --version >/dev/null",
           "#{release.guest_dir}/bin/bundle --version >/dev/null"
         ].join("\n")
+      end
+
+      private
+
+      def line_extras
+        LINE_EXTRAS[release.line] || {}
+      end
+
+      # One check and one edit per fix: the build stops (set -e) when the
+      # text to replace is not in the file.
+      def source_fixes
+        line_extras.fetch(:fixes, []).flat_map do |file, text, replacement|
+          [
+            "grep -qF #{text.shellescape} #{file.shellescape}",
+            "sed -i #{"s/#{text.gsub(/[.\[\]*^$\\\/]/) { |c| "\\#{c}" }}/#{replacement.gsub(/[\\&\/]/) { |c| "\\#{c}" }}/".shellescape} #{file.shellescape}"
+          ]
+        end
+      end
+
+      def bundler_install
+        version = line_extras[:bundler] or return []
+        ["#{release.guest_dir}/bin/gem install bundler -v #{version.shellescape} --no-document"]
       end
     end
   end
