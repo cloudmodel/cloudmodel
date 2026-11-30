@@ -481,6 +481,30 @@ describe CloudModel::Guest do
         new_guest = subject.copy_to_host(host2)
         expect(new_guest.services.size).to eq 1
       end
+
+      it "should copy a service's embedded documents" do
+        allow(target_host).to receive(:dhcp_private_address).and_return('10.42.0.2')
+        nginx = subject.services.build({basic_auth_supported: true}, CloudModel::Services::Nginx)
+        nginx.basic_auth_users.build name: 'preview', password: 'secret'
+        hash = nginx.basic_auth_users.first.password_hash
+
+        new_service = subject.copy_to_host(target_host).services.first
+
+        expect(new_service.basic_auth_users.map { |u| [u.name, u.password_hash] }).to eq [['preview', hash]]
+        expect(new_service.basic_auth_users.first.id).not_to eq nginx.basic_auth_users.first.id
+      end
+
+      it "should leave the source service's runtime state behind" do
+        allow(target_host).to receive(:dhcp_private_address).and_return('10.42.0.2')
+        subject.services.build({live_log: 'old run', backup_state: 'failed', last_successful_backup_at: Time.now,
+                                monitoring_last_check_result: {'key' => 'x'}, mongodb_version: '7.0'}, CloudModel::Services::Mongodb)
+
+        new_service = subject.copy_to_host(target_host).services.first
+
+        expect([new_service.live_log, new_service.backup_state, new_service.last_successful_backup_at]).to eq ['', nil, nil]
+        expect(new_service.monitoring_last_check_result).to eq({})
+        expect(new_service.mongodb_version).to eq '7.0'
+      end
     end
   end
 
