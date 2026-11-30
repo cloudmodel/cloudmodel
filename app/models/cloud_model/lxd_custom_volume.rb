@@ -74,9 +74,13 @@ module CloudModel
       success
     end
 
+    # LXD answers "Error: not found" or "Error: Storage pool volume not
+    # found", Incus 'Error: Storage pool volume "custom/<name>" not found.
+    # Try virtual-machine or container for type'. Any other failure (host
+    # unreachable, …) counts as existing, so nothing is created blindly.
     def volume_exists?
       success, output = lxc "storage volume show #{pool.shellescape} #{name.shellescape}"
-      not(success == false and ["Error: not found", "Error: Storage pool volume not found"].include? output.strip)
+      not(success == false and output.to_s.strip =~ /\AError: (Storage pool volume\b.*)?not found\b/)
     end
 
     def create_volume
