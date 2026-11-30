@@ -115,6 +115,20 @@ describe CloudModel::LxdCustomVolume do
       expect(subject.volume_exists?).to eq false
     end
 
+    it "should return false for LXD's storage pool not found error" do
+      subject.name = 'some_guest-var-data'
+      allow(subject).to receive(:lxc).with('storage volume show default some_guest-var-data').and_return [false, "Error: Storage pool volume not found\n"]
+
+      expect(subject.volume_exists?).to eq false
+    end
+
+    it "should return false for Incus' not found error" do
+      subject.name = 'some_guest-var-data'
+      allow(subject).to receive(:lxc).with('storage volume show default some_guest-var-data').and_return [false, %Q(Error: Storage pool volume "custom/some_guest-var-data" not found. Try virtual-machine or container for type\n)]
+
+      expect(subject.volume_exists?).to eq false
+    end
+
     it 'should return true if lxd volume has not found error (assuming it exists otherwise)' do
       subject.name = 'some_guest-var-data'
       allow(subject).to receive(:lxc).with('storage volume show default some_guest-var-data').and_return [false, "\n\nError: Something else\n"]
