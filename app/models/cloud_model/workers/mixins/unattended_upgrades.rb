@@ -49,14 +49,18 @@ module CloudModel
         # deploys included — so what was written is verified before the step
         # reports success.
         CHECK = "apt-config dump >/dev/null && #{BINARY} --dry-run >/dev/null".freeze
-        # One real run on a freshly cloned root. A template is reused until it
-        # is rebuilt, so everything published after its build would otherwise
-        # stay in until the first nightly run. unattended-upgrade does not
-        # refresh the package lists itself (apt.systemd.daily does), hence the
-        # update in front of it; a broken third-party list must not stop the
-        # distribution's own updates.
-        UPGRADE = "apt-get update -q || echo 'apt-get update failed, upgrading from the existing package lists'; " \
-                  "#{BINARY} -v".freeze
+        # Package lists of a freshly cloned root. The template's lists are as
+        # old as its build: the CHECK's dry run would try to fetch package
+        # versions the mirror has replaced since (404 → failed deploy), and
+        # the real run would miss everything published after the build.
+        # unattended-upgrade does not refresh them itself (apt.systemd.daily
+        # does). A broken third-party list must not stop the distribution's
+        # own updates.
+        LISTS = "apt-get update -q || echo 'apt-get update failed, using the existing package lists'".freeze
+        # One real run on a freshly cloned root (after LISTS). A template is
+        # reused until it is rebuilt, so everything published after its build
+        # would otherwise stay in until the first nightly run.
+        UPGRADE = "#{BINARY} -v".freeze
         # Keeps maintainer scripts from starting services inside the chroot.
         POLICY_RC_D = '/usr/sbin/policy-rc.d'.freeze
 
@@ -86,6 +90,7 @@ module CloudModel
 
           write_unattended_upgrades_config root, role: role
           chroot! root, SECURITY_SOURCES, 'Failed to add the security sources'
+          chroot root, LISTS
           chroot! root, "test -x #{BINARY} || { #{INSTALL}; }", "Failed to install #{PACKAGE}"
           chroot! root, CHECK, "#{PACKAGE} rejected the configuration in #{root}"
           apply_security_updates root

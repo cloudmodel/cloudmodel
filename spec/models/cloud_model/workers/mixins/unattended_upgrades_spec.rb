@@ -78,6 +78,7 @@ describe CloudModel::Workers::Mixins::UnattendedUpgrades do
       expect(worker).to receive(:render_to_remote).with("#{tmpl}/20auto-upgrades", "#{root}/etc/apt/apt.conf.d/20auto-upgrades", 0644, role: :guest).ordered
       expect(worker).to receive(:render_to_remote).with("#{tmpl}/50unattended-upgrades", "#{root}/etc/apt/apt.conf.d/50unattended-upgrades", 0644, role: :guest).ordered
       expect(worker).to receive(:chroot!).with(root, sources, 'Failed to add the security sources').ordered
+      expect(worker).to receive(:chroot).with(root, described_class::LISTS).ordered.and_return([true, ''])
       expect(worker).to receive(:chroot!).with(root, "test -x /usr/bin/unattended-upgrade || { #{install}; }", 'Failed to install unattended-upgrades').ordered
       expect(worker).to receive(:chroot!).with(root, check, /rejected the configuration/).ordered
       expect(worker).to receive(:chroot).with(root, upgrade).ordered.and_return([true, ''])
@@ -109,9 +110,15 @@ describe CloudModel::Workers::Mixins::UnattendedUpgrades do
       expect(worker.refresh_unattended_upgrades(root, role: :guest)).to eq false
     end
 
-    it 'refreshes the package lists first, tolerating a broken list, and runs unattended-upgrade for real' do
-      expect(upgrade).to match(/\Aapt-get update -q \|\| echo .*; \/usr\/bin\/unattended-upgrade -v\z/)
-      expect(upgrade).not_to include '--dry-run'
+    it 'refreshes the package lists before the check, tolerating a broken list, and runs unattended-upgrade for real' do
+      expect(described_class::LISTS).to match(/\Aapt-get update -q \|\| echo /)
+      expect(upgrade).to eq '/usr/bin/unattended-upgrade -v'
+    end
+
+    it 'does not fail the deploy when the package lists cannot be refreshed' do
+      allow(worker).to receive(:chroot).with(root, described_class::LISTS).and_return([false, 'E: mirror down'])
+      expect(worker).to receive(:chroot!).with(root, check, /rejected the configuration/)
+      worker.refresh_unattended_upgrades root, role: :guest
     end
 
     it 'is a deploy step of the guest worker and of the host deploy' do
