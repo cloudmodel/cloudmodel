@@ -893,17 +893,17 @@ describe CloudModel::LxdCustomVolume do
   end
 
   describe 'lxc' do
-    it 'should call lxc on guest´s host' do
+    it 'should call lxc on guest´s host, stdin from /dev/null' do
       subject.guest = guest
-      expect(host).to receive(:exec).with('lxc lxc_command')
+      expect(host).to receive(:exec).with('lxc lxc_command </dev/null')
       subject.send :lxc, 'lxc_command'
     end
   end
 
   describe 'lxc!' do
-    it 'should call lxc on guest´s host' do
+    it 'should call lxc on guest´s host, stdin from /dev/null' do
       subject.guest = guest
-      expect(host).to receive(:exec!).with('lxc lxc_command', 'There was an error')
+      expect(host).to receive(:exec!).with('lxc lxc_command </dev/null', 'There was an error')
       subject.send :lxc!, 'lxc_command', 'There was an error'
     end
   end
