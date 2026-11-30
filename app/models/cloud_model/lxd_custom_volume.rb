@@ -563,12 +563,16 @@ module CloudModel
       self.name = "#{guest.name}-#{mount_point.gsub("/", "-")}"
     end
 
+    # stdin from /dev/null: run straight over SSH (not through `| bash` as
+    # LxdContainer does) the command's stdin is the open channel, and
+    # `incus storage volume create` reads a YAML config from a stdin that is
+    # not a terminal — it waited for an EOF that never came.
     def lxc command
-      host.exec host.lxc_command(command)
+      host.exec "#{host.lxc_command(command)} </dev/null"
     end
 
     def lxc! command, error
-      host.exec! host.lxc_command(command), error
+      host.exec! "#{host.lxc_command(command)} </dev/null", error
     end
   end
 end
