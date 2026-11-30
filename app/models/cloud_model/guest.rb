@@ -194,6 +194,9 @@ module CloudModel
       self.ruby_lines = string.to_s.split(/[\s,]+/).reject(&:blank?)
     end
 
+    # Service fields {#copy_to_host} leaves at their defaults.
+    COPY_RUNTIME_SERVICE_FIELDS = /\A(monitoring_last_check_.*|live_log.*|backup_state(_at)?|backups_enabled_at|last_successful_backup_at|redeploy_web_image_(state_id|step)|config_staged_at)\z/
+
     def copy_to_host host, options={}
       new_name = options[:name] || name
 
@@ -237,16 +240,19 @@ module CloudModel
         end
 
         new_service_document.delete('_id')
-        new_service_document.delete('monitoring_last_check_result')
         new_service_document.delete('updated_at')
         new_service_document.delete('created_at')
-        new_service_document.delete('monitoring_last_check_at')
+        # What the source's runtime left behind (monitoring, live logs,
+        # backup and redeploy states) is not part of the definition.
+        new_service_document.delete_if { |k, _| k =~ COPY_RUNTIME_SERVICE_FIELDS }
 
-        new_guest.services.new new_service_document
+        new_service = new_guest.services.new new_service_document
+        copy_embedded_documents service, new_service
       end
 
       new_guest
     end
+
 
     def uuid
       SecureRandom.uuid
@@ -968,6 +974,21 @@ module CloudModel
     end
 
     private
+    # Embedded documents of a service (an Nginx service's basic auth logins,
+    # …) — the field copy in {#copy_to_host} does not reach them.
+    def copy_embedded_documents source, target
+      copy = ->(doc) { doc.class.new(doc.attributes.except('_id')) }
+      source.class.embedded_relations.each do |relation, association|
+        value = source.send(relation)
+        next if value.blank?
+        if association.is_a?(Mongoid::Association::Embedded::EmbedsMany)
+          target.send("#{relation}=", value.map(&copy))
+        else
+          target.send("#{relation}=", copy.call(value))
+        end
+      end
+    end
+
     def set_dhcp_private_address
       self.private_address = host.dhcp_private_address if private_address.blank?
     end
