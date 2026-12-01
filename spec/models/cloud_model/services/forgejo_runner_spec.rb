@@ -49,6 +49,19 @@ describe CloudModel::Services::ForgejoRunner do
     end
   end
 
+  describe 'release_update' do
+    it 'follows the major release line without a health URL' do
+      spec = subject.release_update
+      expect(spec[:line]).to eq subject.effective_runner_version[/\A\d+/]
+      expect(spec).to include name: 'forgejo-runner', binary: '/usr/local/bin/forgejo-runner', unit: 'forgejo_runner', health_url: nil
+    end
+
+    it 'leaves a pinned release alone' do
+      subject.runner_version = '13.2.1'
+      expect(subject.release_update).to be_nil
+    end
+  end
+
   describe 'components_needed' do
     it 'should require the versioned runner component' do
       expect(subject.components_needed).to eq [:"forgejo_runner@13.2.1"]

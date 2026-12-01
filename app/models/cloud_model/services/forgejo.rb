@@ -225,6 +225,24 @@ module CloudModel
         self.class.forgejo_release_for forgejo_release_channel, forgejo_version
       end
 
+      # What the guest's `forgejo-update` needs to follow the release line
+      # (see {CloudModel::Workers::Mixins::ReleaseUpdates}).
+      # @return [Hash, nil] nil when the release is pinned
+      def release_update
+        return nil if forgejo_version_pinned?
+
+        {
+          name: 'forgejo',
+          binary: '/usr/bin/forgejo',
+          line: CloudModel::ForgejoReleases.line_of(effective_forgejo_version),
+          releases_url: 'https://codeberg.org/api/v1/repos/forgejo/forgejo/releases',
+          download_url: 'https://codeberg.org/forgejo/forgejo/releases/download',
+          fingerprint: CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_RELEASE_KEY,
+          unit: 'forgejo',
+          health_url: "http://127.0.0.1:#{port}/api/healthz"
+        }
+      end
+
       # @param channel [String] one of {RELEASE_CHANNELS}
       # @param pinned_version [String, nil] the release for `pinned`
       # @return [String, nil]

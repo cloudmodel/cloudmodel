@@ -10,6 +10,8 @@ module CloudModel
       # live registration is not fatal: the Forgejo service registers every
       # linked runner again on its own next deploy.
       class ForgejoRunnerWorker < CloudModel::Workers::Services::BaseWorker
+        include CloudModel::Workers::Mixins::ReleaseUpdates
+
         def write_config
           comment_sub_step "Config forgejo runner"
 
@@ -27,6 +29,7 @@ module CloudModel
           chroot! @guest.deploy_path, "chown root:forgejo-runner /etc/forgejo-runner/config.yml && chmod 640 /etc/forgejo-runner/config.yml", "Failed to set runner config ownership"
 
           write_ssh_identity
+          write_release_update @model.release_update
 
           register_with_instance
         end

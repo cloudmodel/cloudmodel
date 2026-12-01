@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly <%= spec[:name] %> release update
+
+[Timer]
+OnCalendar=*-*-* <%= CloudModel.config.forgejo_unattended_time %>:00 UTC
+RandomizedDelaySec=30min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
