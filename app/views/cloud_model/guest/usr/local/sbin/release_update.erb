@@ -1,0 +1,117 @@
+#!/bin/sh
+# Rendered by cloudmodel, do not edit on the guest.
+#
+# Installs the newest <%= spec[:name] %> release of line <%= spec[:line] %>: the
+# release binary for this architecture, checked against the release key
+# <%= spec[:fingerprint] %>. Never moves to another line.
+#
+#   <%= spec[:name] %>-update                 nightly (timer): replace the binary, restart
+#                                  <%= spec[:unit] %>, check it, go back to the old binary if
+#                                  it does not come up
+#   <%= spec[:name] %>-update --install-only  deploy (chroot): replace the binary only
+#
+# A release that failed its check is not tried again; the next one is.
+set -eu
+
+NAME=<%== spec[:name].shellescape %>
+BINARY=<%== spec[:binary].shellescape %>
+LINE=<%== spec[:line].shellescape %>
+RELEASES_URL=<%== spec[:releases_url].shellescape %>
+DOWNLOAD_URL=<%== spec[:download_url].shellescape %>
+FINGERPRINT=<%== spec[:fingerprint].shellescape %>
+UNIT=<%== spec[:unit].shellescape %>
+HEALTH_URL=<%== spec[:health_url].to_s.shellescape %>
+KEYSERVER=${KEYSERVER:-https://keys.openpgp.org/vks/v1/by-fingerprint}
+STATE_DIR=${STATE_DIR:-/var/lib/cloudmodel-release-update}
+HEALTH_TRIES=${HEALTH_TRIES:-60}
+HEALTH_DELAY=${HEALTH_DELAY:-2}
+
+install_only=false
+[ "${1:-}" = "--install-only" ] && install_only=true
+
+log() { echo "$NAME-update: $*"; }
+fetch() { curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 --max-time 300 "$@"; }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+
+installed=$("$BINARY" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+line_re=$(printf '%s' "$LINE" | sed 's/\./\\./g')
+newest=$(fetch "$RELEASES_URL?limit=30&draft=false&pre-release=false" |
+  grep -oE '"tag_name": *"v[0-9]+\.[0-9]+\.[0-9]+"' | sed -E 's/.*"v([^"]+)"/\1/' |
+  grep -E "^$line_re\." | sort -V | tail -n 1 || true)
+
+if [ -z "$newest" ]; then
+  log "no release of line $LINE in $RELEASES_URL"
+  exit 1
+fi
+if [ -n "$installed" ] && ! newer "$newest" "$installed"; then
+  log "$installed is the newest release of line $LINE"
+  exit 0
+fi
+failed_file="$STATE_DIR/$NAME.failed"
+if [ -f "$failed_file" ] && [ "$(cat "$failed_file")" = "$newest" ]; then
+  log "$newest failed its check before, staying on $installed until the next release"
+  exit 0
+fi
+
+arch=$(dpkg --print-architecture)
+asset="$NAME-$newest-linux-$arch"
+work=$(mktemp -d)
+cleanup() { GNUPGHOME="$work/gnupg" gpgconf --kill all >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+fetch "$DOWNLOAD_URL/v$newest/$asset" -o "$work/bin"
+fetch "$DOWNLOAD_URL/v$newest/$asset.asc" -o "$work/bin.asc"
+mkdir -m 700 "$work/gnupg"
+fetch "$KEYSERVER/$FINGERPRINT" | GNUPGHOME="$work/gnupg" gpg --batch --no-tty --import >/dev/null 2>&1
+# VALIDSIG ends with the primary key's fingerprint, the one pinned here.
+if ! GNUPGHOME="$work/gnupg" gpg --batch --no-tty --status-fd 1 --verify "$work/bin.asc" "$work/bin" 2>/dev/null |
+  grep -qE "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$"; then
+  log "signature of $asset does not verify against $FINGERPRINT"
+  exit 1
+fi
+chmod 755 "$work/bin"
+if ! "$work/bin" --version >/dev/null 2>&1; then
+  log "$asset does not run"
+  exit 1
+fi
+
+[ -e "$BINARY" ] && cp -p "$BINARY" "$BINARY.prev"
+install -m 755 "$work/bin" "$BINARY.new"
+mv -f "$BINARY.new" "$BINARY"
+log "installed $newest (was ${installed:-none})"
+$install_only && exit 0
+
+if ! systemctl is-active --quiet "$UNIT"; then
+  log "$UNIT is not running, it starts on $newest"
+  exit 0
+fi
+
+# With a health URL: answers within HEALTH_TRIES * HEALTH_DELAY seconds.
+# Without: still active after five delays (a crash loop restarts quickly).
+healthy() {
+  if [ -z "$HEALTH_URL" ]; then
+    sleep $((HEALTH_DELAY * 5))
+    systemctl is-active --quiet "$UNIT"
+    return
+  fi
+  i=0
+  while [ "$i" -lt "$HEALTH_TRIES" ]; do
+    curl -fsS -o /dev/null --max-time 5 "$HEALTH_URL" 2>/dev/null && return 0
+    i=$((i + 1))
+    sleep "$HEALTH_DELAY"
+  done
+  return 1
+}
+
+systemctl restart "$UNIT"
+if healthy; then
+  log "$UNIT runs on $newest"
+  exit 0
+fi
+
+log "$UNIT did not come up on $newest, going back to ${installed:-the previous binary}"
+mkdir -p "$STATE_DIR"
+echo "$newest" > "$failed_file"
+mv -f "$BINARY.prev" "$BINARY"
+systemctl restart "$UNIT" || true
+exit 1

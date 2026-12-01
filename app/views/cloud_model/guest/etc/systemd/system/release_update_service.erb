@@ -1,0 +1,11 @@
+[Unit]
+Description=Install the newest <%= spec[:name] %> release of line <%= spec[:line] %>
+Documentation=file:///usr/local/sbin/<%= spec[:name] %>-update
+After=network-online.target <%= spec[:unit] %>.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/<%= spec[:name] %>-update
+# A runner restart waits for its running jobs (shutdown_timeout).
+TimeoutStartSec=4h

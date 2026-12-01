@@ -52,6 +52,12 @@ module CloudModel
     # releases are built and synced, current is flipped, Passenger apps and
     # job units restart — off by default, the host application switches it on.
     attr_writer :ruby_unattended, :ruby_unattended_window
+    # Nightly update of Forgejo and the Forgejo runner to the newest release
+    # of their line inside the guests (a timer at forgejo_unattended_time UTC,
+    # plus up to 30 minutes), and the same update on every deploy of a guest
+    # whose template is older — off by default, the host application
+    # switches it on. Pinned releases are left alone.
+    attr_writer :forgejo_unattended, :forgejo_unattended_time
     attr_writer :debian_version
     attr_writer :php_version, :ruby_version
     # Where the guests' Ruby releases live on every host: one ZFS dataset
@@ -205,6 +211,15 @@ module CloudModel
 
     def ruby_unattended
       @ruby_unattended.nil? ? false : @ruby_unattended
+    end
+
+    def forgejo_unattended
+      @forgejo_unattended.nil? ? false : @forgejo_unattended
+    end
+
+    # "HH:MM" UTC; after the nightly backup run (00:00) by default.
+    def forgejo_unattended_time
+      @forgejo_unattended_time || "02:30"
     end
 
     # ["HH:MM", "HH:MM"] UTC like mongodb_unattended_window.

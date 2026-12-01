@@ -1,0 +1,10 @@
+# Forgejo release per channel. The LTS line is set by hand when a new LTS
+# appears; `rake cloudmodel:components:forgejo_releases` checks the patch
+# releases and the current line against Codeberg (WRITE=1 rewrites the file)
+# on 2026-12-01.
+lts:
+  line: '15.0'
+  version: 15.0.12
+current:
+  line: '17.0'
+  version: 17.0.2

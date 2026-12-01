@@ -148,6 +148,7 @@ de:
         mysql_beside_mariadb: kann nicht in einem Gast mit MariaDB-Dienst laufen
         not_available_on_os: "gibt es auf %{os_version} nicht (Incus ab Debian 13)"
         mariadb_beside_mysql: kann nicht in einem Gast mit MySQL-Dienst laufen
+        forgejo_downgrade: "würde Forgejo von %{from} auf %{to} zurückstufen; Forgejo läuft nicht auf einer Datenbank, die eine neuere Release-Linie migriert hat"
         fleet_needs_external_hostname: braucht einen Gast mit externer Adresse (ihr Hostname ist die Server-URL von Fleet)
 
     models:

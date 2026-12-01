@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Forgejo secret scanning on Forgejo 16 and later: `link-hooks.sh` links the
+  gitleaks hook once into Forgejo's global hooks
+  (`<APP_DATA_PATH>/home/hooks/pre-receive.d`, run by the central pre-receive
+  hook for every repository) and removes the per-repository links. Since 16
+  new repositories get no `hooks/pre-receive.d`, so the per-repository links
+  would have left them unscanned. Before 16 nothing changes.
+- **Forgejo release channel** (`forgejo_release_channel`): `lts` (default),
+  `current` (newest stable line) or `pinned` (`forgejo_version`). LTS and
+  current resolve from `config/forgejo_releases.yml`, checked against
+  Codeberg's release list by `rake cloudmodel:components:forgejo_releases`
+  (prints the differences, `WRITE=1` rewrites the file; the LTS line is set
+  by hand), so a release changes only with the table, never at deploy time.
+  Services stored before count as pinned when they carry a release. A saved
+  service cannot move to an older line (Forgejo does not run on a database
+  migrated by a newer one). The LTS default moves to 15.0.12.
+- **Unattended Forgejo and Forgejo runner patch releases**
+  (`config.forgejo_unattended`, off by default): every deploy renders
+  `/usr/local/sbin/<name>-update` and a nightly timer
+  (`config.forgejo_unattended_time`, 02:30 UTC, plus up to 30 minutes) into
+  the guest and runs the script once in the new root, so a guest starts on
+  the newest patch of its line even from an older template. The script reads
+  the release list, downloads the release for the guest's architecture and
+  installs it only with a valid signature of the Forgejo release key. At
+  night it restarts the service and checks it (Forgejo: `/api/healthz`); if
+  the service does not come up, the old binary goes back, the unit fails and
+  that release is skipped. Never another line (Forgejo: major.minor, runner:
+  major). Pinned releases are left alone.
 - Fleet: Google Chrome profiles are no longer read (`chrome_profiles`, off
   by default): Fleet's `google_chrome_profiles` detail query maps a host to
   the e-mail addresses of every local user's Chrome profiles, not only the

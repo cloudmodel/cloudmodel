@@ -50,19 +50,121 @@ describe CloudModel::Services::Forgejo do
   it { expect(subject).to have_field(:gitleaks_version).of_type(String) }
 
   describe 'components_needed' do
-    it 'should require the forgejo component of the default (LTS) release and gitleaks for the secret scanning' do
-      expect(subject.components_needed).to eq [:"forgejo@15.0.11", :"gitleaks@8.30.1"]
+    let(:lts) { CloudModel::ForgejoReleases.version('lts') }
+
+    it 'should require the forgejo component of the LTS release and gitleaks for the secret scanning' do
+      expect(subject.components_needed).to eq [:"forgejo@#{lts}", :"gitleaks@8.30.1"]
     end
 
     it 'should pin the releases set on the service' do
-      subject.forgejo_version = '15.0.12'
+      subject.forgejo_release_channel = 'pinned'
+      subject.forgejo_version = '15.0.9'
       subject.gitleaks_version = '8.31.0'
-      expect(subject.components_needed).to eq [:"forgejo@15.0.12", :"gitleaks@8.31.0"]
+      expect(subject.components_needed).to eq [:"forgejo@15.0.9", :"gitleaks@8.31.0"]
     end
 
     it 'should leave gitleaks out when secret scanning is off' do
       subject.secret_scanning = false
-      expect(subject.components_needed).to eq [:"forgejo@15.0.11"]
+      expect(subject.components_needed).to eq [:"forgejo@#{lts}"]
+    end
+  end
+
+  describe 'release_update' do
+    it 'follows the line of the channel with the health check on the service port' do
+      subject.port = 3010
+      spec = subject.release_update
+      expect(spec[:line]).to eq CloudModel::ForgejoReleases.line('lts')
+      expect(spec).to include name: 'forgejo', binary: '/usr/bin/forgejo', unit: 'forgejo', health_url: 'http://127.0.0.1:3010/api/healthz'
+      expect(spec[:fingerprint]).to eq CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_RELEASE_KEY
+    end
+
+    it 'leaves a pinned release alone' do
+      subject.forgejo_release_channel = 'pinned'
+      subject.forgejo_version = '15.0.9'
+      expect(subject.release_update).to be_nil
+    end
+  end
+
+  describe 'release channel' do
+    before do
+      allow(CloudModel::ForgejoReleases).to receive(:table).and_return(
+        'lts' => { 'line' => '15.0', 'version' => '15.0.12' }, 'current' => { 'line' => '17.0', 'version' => '17.0.2' }
+      )
+    end
+
+    it { expect(subject).to have_field(:forgejo_release_channel).of_type(String) }
+
+    it 'follows the LTS line by default' do
+      expect(subject.forgejo_release_channel).to eq 'lts'
+      expect(subject.effective_forgejo_version).to eq '15.0.12'
+    end
+
+    it 'follows the current line' do
+      subject.forgejo_release_channel = 'current'
+      expect(subject.effective_forgejo_version).to eq '17.0.2'
+    end
+
+    it 'uses the pinned release only when pinned' do
+      subject.forgejo_version = '15.0.9'
+      expect(subject.effective_forgejo_version).to eq '15.0.12'
+      subject.forgejo_release_channel = 'pinned'
+      expect(subject.effective_forgejo_version).to eq '15.0.9'
+    end
+
+    it 'requires a well-formed release when pinned' do
+      subject.forgejo_release_channel = 'pinned'
+      subject.valid?
+      expect(subject.errors[:forgejo_version]).to be_present
+      subject.forgejo_version = 'latest'
+      subject.valid?
+      expect(subject.errors[:forgejo_version]).to be_present
+      subject.forgejo_version = '17.0.2'
+      subject.valid?
+      expect(subject.errors[:forgejo_version]).to be_empty
+    end
+
+    it 'rejects unknown channels' do
+      subject.forgejo_release_channel = 'nightly'
+      subject.valid?
+      expect(subject.errors[:forgejo_release_channel]).to be_present
+    end
+
+    it 'treats services from before the channel as pinned when they carry a release' do
+      old_service = CloudModel::Services::Forgejo.instantiate('_id' => BSON::ObjectId.new, 'forgejo_version' => '15.0.9')
+      expect(old_service.forgejo_release_channel).to eq 'pinned'
+      expect(old_service.effective_forgejo_version).to eq '15.0.9'
+      expect(CloudModel::Services::Forgejo.instantiate('_id' => BSON::ObjectId.new).forgejo_release_channel).to eq 'lts'
+    end
+
+    describe 'on a deployed service' do
+      subject { CloudModel::Services::Forgejo.instantiate('_id' => BSON::ObjectId.new, 'forgejo_release_channel' => 'current') }
+
+      it 'refuses to go back to an older line' do
+        subject.forgejo_release_channel = 'lts'
+        subject.valid?
+        expect(subject.errors[:forgejo_release_channel].join).to include '17.0.2', '15.0.12'
+      end
+
+      it 'refuses a pinned release of an older line' do
+        subject.forgejo_release_channel = 'pinned'
+        subject.forgejo_version = '16.0.7'
+        subject.valid?
+        expect(subject.errors[:forgejo_release_channel]).to be_present
+      end
+
+      it 'allows a pin within the line' do
+        subject.forgejo_release_channel = 'pinned'
+        subject.forgejo_version = '17.0.1'
+        subject.valid?
+        expect(subject.errors[:forgejo_release_channel]).to be_empty
+      end
+    end
+
+    it 'allows moving from LTS to current' do
+      service = CloudModel::Services::Forgejo.instantiate('_id' => BSON::ObjectId.new, 'forgejo_release_channel' => 'lts')
+      service.forgejo_release_channel = 'current'
+      service.valid?
+      expect(service.errors[:forgejo_release_channel]).to be_empty
     end
   end
 
