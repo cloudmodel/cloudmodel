@@ -1,5 +1,8 @@
 [Service]
 PermissionsStartOnly=true
+# The data volume shadows the template's /var/lib/forgejo: create what
+# Forgejo expects there (log root, data) before handing it to the user.
+ExecStartPre=/bin/mkdir -p /var/lib/forgejo/log /var/lib/forgejo/data
 ExecStartPre=/bin/chown -R forgejo:forgejo /var/lib/forgejo
 # Branding and templates on the root image, not on the data volume.
 Environment=GITEA_CUSTOM=/etc/forgejo/custom
