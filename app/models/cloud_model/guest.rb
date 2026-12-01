@@ -913,7 +913,7 @@ module CloudModel
 
     # Back up every guest (or a passed subset), isolating failures so one
     # broken guest doesn't stop the rest. Each failure is logged and, when
-    # ExceptionNotification is available (i.e. in the host application), reported via
+    # ExceptionNotification is available (in the host application), reported via
     # ExceptionNotifier so backup breakage stops being silent. Run from the
     # daily backup timer.
     # @param guests [Enumerable<CloudModel::Guest>] subjects (default: all)
