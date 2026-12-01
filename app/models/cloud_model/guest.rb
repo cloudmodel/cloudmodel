@@ -36,7 +36,9 @@ module CloudModel
     embeds_many :lxd_containers, class_name: "CloudModel::LxdContainer", :cascade_callbacks => true
     embeds_many :lxd_custom_volumes, class_name: "CloudModel::LxdCustomVolume", :cascade_callbacks => true
     field :current_lxd_container_id, type: BSON::ObjectId
-    has_many :guest_certificates, class_name: "CloudModel::GuestCertificate"
+    # autosave: certificates built on an unsaved guest (#copy_to_host) are
+    # saved with it; without it they were dropped silently.
+    has_many :guest_certificates, class_name: "CloudModel::GuestCertificate", autosave: true
     field :os_version, type: String, default: "ubuntu-#{CloudModel.config.ubuntu_version}"
 
     accepts_nested_attributes_for :lxd_custom_volumes, allow_destroy: true

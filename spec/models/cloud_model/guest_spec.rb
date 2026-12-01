@@ -467,6 +467,21 @@ describe CloudModel::Guest do
         expect(new_guest_certificate.path_to_crt).to eq '/etc/certs/example.crt'
         expect(new_guest_certificate.path_to_key).to eq '/etc/certs/example.key'
       end
+
+      it 'keeps the copied certificates when the new guest is saved' do
+        certificate = Factory :certificate
+        source = Factory :guest, name: 'cert-source', private_address: '10.42.0.81'
+        source.guest_certificates.create! certificate_id: certificate.id, path_to_crt: '/etc/certs/example.crt', path_to_key: '/etc/certs/example.key'
+        host = Factory :host
+
+        new_guest = source.copy_to_host host, name: 'cert-copy'
+        new_guest.private_address = '10.42.0.82'
+        new_guest.save!
+
+        copied = CloudModel::GuestCertificate.where(guest_id: new_guest.id).to_a
+        expect(copied.map { |c| [c.certificate_id, c.path_to_crt, c.path_to_key] }).to eq [[certificate.id, '/etc/certs/example.crt', '/etc/certs/example.key']]
+        expect(CloudModel::GuestCertificate.where(guest_id: source.id).count).to eq 1
+      end
     end
 
     context 'services' do
