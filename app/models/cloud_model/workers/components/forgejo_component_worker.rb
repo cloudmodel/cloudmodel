@@ -13,8 +13,9 @@ module CloudModel
       # the {Services::Forgejo} worker only has to render `app.ini`, the
       # branding and (optionally) the OIDC login source at deploy time.
       class ForgejoComponentWorker < BaseComponentWorker
-        # Forgejo release to install when the service does not pin one (current LTS line).
-        FORGEJO_VERSION = "15.0.11".freeze
+        # Forgejo release to install when the component carries none: the LTS
+        # release of {CloudModel::ForgejoReleases}.
+        FORGEJO_VERSION = CloudModel::ForgejoReleases.version('lts').freeze
 
         # Fingerprint of the key Forgejo signs its release assets with.
         FORGEJO_RELEASE_KEY = "EB114F5E6C0DC2BCDD183550A4B61A2DC5923710".freeze

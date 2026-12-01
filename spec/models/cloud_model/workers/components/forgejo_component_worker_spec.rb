@@ -5,6 +5,7 @@ require 'spec_helper'
 describe CloudModel::Workers::Components::ForgejoComponentWorker do
   let(:template) {double 'template', arch: 'arm64'}
   let(:host) {double CloudModel::Host}
+  let(:lts) { CloudModel::ForgejoReleases.version('lts') }
   subject {CloudModel::Workers::Components::ForgejoComponentWorker.new template, host}
 
   it { expect(subject).to be_a CloudModel::Workers::Components::BaseComponentWorker }
@@ -23,7 +24,7 @@ describe CloudModel::Workers::Components::ForgejoComponentWorker do
     end
 
     it 'should default to the current LTS release' do
-      expect(subject.version).to eq '15.0.11'
+      expect(subject.version).to eq CloudModel::ForgejoReleases.version('lts')
     end
 
     it 'should install the release pinned on the component' do
@@ -40,14 +41,14 @@ describe CloudModel::Workers::Components::ForgejoComponentWorker do
     it 'should download the release binary and its signature for the template´s arch (no apt repo: it has no arm64 builds)' do
       expect(subject).to receive(:chroot!).with(
         '/tmp/build',
-        %r{curl -fsSL https://codeberg.org/forgejo/forgejo/releases/download/v15.0.11/forgejo-15.0.11-linux-arm64 -o /tmp/forgejo && curl -fsSL https://codeberg.org/forgejo/forgejo/releases/download/v15.0.11/forgejo-15.0.11-linux-arm64.asc -o /tmp/forgejo.asc},
-        /Failed to download forgejo 15.0.11 \(arm64\)/)
+        %r{curl -fsSL https://codeberg.org/forgejo/forgejo/releases/download/v#{lts}/forgejo-#{lts}-linux-arm64 -o /tmp/forgejo && curl -fsSL https://codeberg.org/forgejo/forgejo/releases/download/v#{lts}/forgejo-#{lts}-linux-arm64.asc -o /tmp/forgejo.asc},
+        /Failed to download forgejo #{Regexp.escape lts} \(arm64\)/)
       expect(subject).to receive(:chroot!).with('/tmp/build', '/usr/bin/forgejo --version', 'Forgejo binary not runnable')
       subject.build '/tmp/build'
     end
 
     it 'should verify the release signature before installing the binary' do
-      expect(CloudModel::Workers::Components::ReleaseSignature).to receive(:verify!).with(subject, '/tmp/build', 'EB114F5E6C0DC2BCDD183550A4B61A2DC5923710', '/tmp/forgejo', 'forgejo 15.0.11').ordered
+      expect(CloudModel::Workers::Components::ReleaseSignature).to receive(:verify!).with(subject, '/tmp/build', 'EB114F5E6C0DC2BCDD183550A4B61A2DC5923710', '/tmp/forgejo', "forgejo #{lts}").ordered
       expect(subject).to receive(:chroot!).with('/tmp/build', 'install -m 755 /tmp/forgejo /usr/bin/forgejo && rm -f /tmp/forgejo /tmp/forgejo.asc', 'Failed to install forgejo binary').ordered
       subject.build '/tmp/build'
     end

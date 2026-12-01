@@ -921,5 +921,20 @@ namespace :cloudmodel do
         puts "written #{CloudModel::ComponentPlatforms::FILE}"
       end
     end
+
+    desc "Check config/forgejo_releases.yml against Codeberg's Forgejo releases: LTS patch release and current line (VERBOSE=1, WRITE=1 rewrites the file; the LTS line itself is set by hand)"
+    task :forgejo_releases => :environment do
+      log = ENV['VERBOSE'] ? ->(line) { puts line } : nil
+      newest = CloudModel::ForgejoReleases.probe(log: log)
+      stored = CloudModel::ForgejoReleases.table
+      resolved = CloudModel::ForgejoReleases.resolve(newest)
+      log&.call "newest per line: #{newest.sort_by { |l, _| Gem::Version.new(l) }.map { |l, v| "#{l} → #{v}" }.join(', ')}"
+      changes = CloudModel::ForgejoReleases.diff(stored, resolved)
+      puts changes.empty? ? "forgejo_releases.yml matches Codeberg's releases" : changes
+      if ENV['WRITE']
+        File.write CloudModel::ForgejoReleases::FILE, CloudModel::ForgejoReleases.to_yaml(resolved)
+        puts "written #{CloudModel::ForgejoReleases::FILE}"
+      end
+    end
   end
 end

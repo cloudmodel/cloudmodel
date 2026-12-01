@@ -8,9 +8,11 @@ module CloudModel
     # stored as model fields and rendered into the Forgejo configuration at
     # deploy time.
     #
-    # The Forgejo release is part of the component name (`forgejo@<version>`),
-    # so bumping {#forgejo_version} (or the worker default) yields a new guest
-    # template instead of silently reusing the one built for the old release.
+    # The release follows a channel ({#forgejo_release_channel}): the LTS
+    # line, the current stable line (both resolved by {CloudModel::ForgejoReleases})
+    # or a release pinned in {#forgejo_version}. The release is part of the
+    # component name (`forgejo@<version>`), so a new release yields a new
+    # guest template instead of silently reusing the one built for the old one.
     #
     # Login can be restricted to an external OIDC provider whose `groups`
     # claim is mapped onto Forgejo roles and teams (administrators,
@@ -30,9 +32,15 @@ module CloudModel
       field :port, type: Integer, default: 3000
 
       # @!attribute [rw] forgejo_version
-      #   @return [String, nil] Forgejo release to install; blank uses the
-      #     component worker default ({CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_VERSION})
+      #   @return [String, nil] Forgejo release to install when
+      #     {#forgejo_release_channel} is `pinned`
       field :forgejo_version, type: String, default: nil
+
+      # @!attribute [rw] forgejo_release_channel
+      #   @return [String] `lts` (the LTS line), `current` (the newest stable
+      #     line) or `pinned` ({#forgejo_version}). Services from before the
+      #     channel existed count as pinned when they carry a release, else LTS.
+      field :forgejo_release_channel, type: String, default: -> { forgejo_version.present? ? 'pinned' : 'lts' }
 
       # @!attribute [rw] default_theme
       #   @return [String] Forgejo UI theme name (default: `"forgejo-auto"`)
@@ -182,7 +190,12 @@ module CloudModel
 
       ACCOUNT_LINKING_MODES = %w[disabled login auto].freeze
       USERNAME_SOURCES = %w[nickname email userid].freeze
+      RELEASE_CHANNELS = (CloudModel::ForgejoReleases::CHANNELS + %w[pinned]).freeze
 
+      validates :forgejo_release_channel, inclusion: { in: RELEASE_CHANNELS }
+      validates :forgejo_version, presence: true, if: :forgejo_version_pinned?
+      validates :forgejo_version, format: { with: /\A\d+\.\d+\.\d+\z/ }, allow_blank: true
+      validate :forgejo_release_must_not_go_back_a_line
       validates :oidc_account_linking, inclusion: { in: ACCOUNT_LINKING_MODES }
       validates :oidc_username_source, inclusion: { in: USERNAME_SOURCES }
       validate :oidc_group_team_map_must_be_json
@@ -202,9 +215,21 @@ module CloudModel
         oidc_scopes.to_s.split(/[\s,]+/).reject(&:blank?).uniq
       end
 
+      # @return [Boolean] whether the release is pinned in {#forgejo_version}
+      def forgejo_version_pinned?
+        forgejo_release_channel == 'pinned'
+      end
+
       # @return [String] the Forgejo release this service runs on
       def effective_forgejo_version
-        forgejo_version.presence || CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_VERSION
+        self.class.forgejo_release_for forgejo_release_channel, forgejo_version
+      end
+
+      # @param channel [String] one of {RELEASE_CHANNELS}
+      # @param pinned_version [String, nil] the release for `pinned`
+      # @return [String, nil]
+      def self.forgejo_release_for channel, pinned_version
+        channel == 'pinned' ? pinned_version.presence : CloudModel::ForgejoReleases.version(channel)
       end
 
       # @return [String] sender address for notification mails
@@ -445,6 +470,26 @@ module CloudModel
       end
 
       private
+
+      # Forgejo migrates its database on start and refuses a database written
+      # by a newer release, so a deployed service must not move to an older
+      # release line (e.g. from current back to LTS).
+      def forgejo_release_must_not_go_back_a_line
+        return if new_record?
+        return unless forgejo_release_channel_changed? || forgejo_version_changed?
+
+        was = self.class.forgejo_release_for(forgejo_release_channel_was, forgejo_version_was)
+        now = effective_forgejo_version
+        return if was.blank? || now.blank?
+
+        was_line = CloudModel::ForgejoReleases.line_of(was)
+        now_line = CloudModel::ForgejoReleases.line_of(now)
+        if Gem::Version.new(now_line) < Gem::Version.new(was_line)
+          errors.add :forgejo_release_channel, :forgejo_downgrade, from: was, to: now
+        end
+      rescue KeyError, ArgumentError
+        nil
+      end
 
       def oidc_group_team_map_must_be_json
         return if oidc_group_team_map.blank?
