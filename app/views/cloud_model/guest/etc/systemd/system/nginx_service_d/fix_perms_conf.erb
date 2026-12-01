@@ -5,6 +5,11 @@ ExecStartPre=/bin/mkdir -p /var/log/nginx
 ExecStartPre=/bin/chown -R www:www /var/log/nginx
 ExecStartPre=/bin/chmod 2770 /var/log/nginx
 
+# A guest without a release yet gets `current` as a symlink to an empty
+# placeholder, never as a directory: Capistrano and the web image deploy
+# replace a symlink, a real directory makes them fail (Capistrano's mv) or
+# land the link inside it (ln -sfn).
+ExecStartPre=/bin/sh -c 'if [ ! -e /var/www/rails/current ] && [ ! -L /var/www/rails/current ]; then mkdir -p /var/www/rails/.placeholder/public && ln -s .placeholder /var/www/rails/current; fi'
 ExecStartPre=/bin/mkdir -p /var/www/rails/current/public
 ExecStartPre=/bin/chmod 2775 /var/www/rails
 ExecStartPre=/bin/chmod 2775 /var/www/rails/current

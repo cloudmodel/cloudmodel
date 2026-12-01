@@ -15,6 +15,27 @@ RSpec.describe 'cloud_model/guest/etc/systemd/system/nginx_service_d/fix_perms_c
     expect(lines).to include 'ExecStartPre=/bin/chown www:www /var/www /var/www/rails /var/www/rails/current /var/www/rails/current/public'
   end
 
+  it 'makes current a symlink to a placeholder on a guest without a release, before anything creates it as a directory' do
+    lines = rendered_lines
+    placeholder = lines.index "ExecStartPre=/bin/sh -c 'if [ ! -e /var/www/rails/current ] && [ ! -L /var/www/rails/current ]; then mkdir -p /var/www/rails/.placeholder/public && ln -s .placeholder /var/www/rails/current; fi'"
+    expect(placeholder).not_to be_nil
+    expect(placeholder).to be < lines.index('ExecStartPre=/bin/mkdir -p /var/www/rails/current/public')
+  end
+
+  it 'leaves an existing current alone, also a dangling symlink' do
+    Dir.mktmpdir do |dir|
+      cmd = rendered_lines.find { |l| l.include? '.placeholder' }[/sh -c '(.*)'\z/, 1].gsub('/var/www/rails', dir)
+      system 'sh', '-c', cmd
+      expect(File.readlink("#{dir}/current")).to eq '.placeholder'
+      expect(File.directory?("#{dir}/.placeholder/public")).to be true
+
+      File.unlink "#{dir}/current"
+      File.symlink "#{dir}/releases/20261130000000", "#{dir}/current"
+      system 'sh', '-c', cmd
+      expect(File.readlink("#{dir}/current")).to eq "#{dir}/releases/20261130000000"
+    end
+  end
+
   it 'fixes only wrongly owned files below /var/www, after the start and in the background' do
     post = rendered_lines.grep(/\AExecStartPost=/)
     expect(post.size).to eq 1
