@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Forgejo release channel** (`forgejo_release_channel`): `lts` (default),
+  `current` (newest stable line) or `pinned` (`forgejo_version`). LTS and
+  current resolve from `config/forgejo_releases.yml`, checked against
+  Codeberg's release list by `rake cloudmodel:components:forgejo_releases`
+  (prints the differences, `WRITE=1` rewrites the file; the LTS line is set
+  by hand), so a release changes only with the table, never at deploy time.
+  Services stored before count as pinned when they carry a release. A saved
+  service cannot move to an older line (Forgejo does not run on a database
+  migrated by a newer one). The LTS default moves to 15.0.12.
 - Fleet: Google Chrome profiles are no longer read (`chrome_profiles`, off
   by default): Fleet's `google_chrome_profiles` detail query maps a host to
   the e-mail addresses of every local user's Chrome profiles, not only the
