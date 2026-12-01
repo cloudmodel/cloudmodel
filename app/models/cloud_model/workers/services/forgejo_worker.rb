@@ -18,6 +18,8 @@ module CloudModel
       # calls as the forgejo user — on every boot, so a redeploy with changed
       # fields converges the instance.
       class ForgejoWorker < CloudModel::Workers::Services::BaseWorker
+        include CloudModel::Workers::Mixins::ReleaseUpdates
+
         def write_config
           comment_sub_step "Config forgejo"
 
@@ -49,6 +51,7 @@ module CloudModel
 
           write_secret_scanning
           write_provision_script
+          write_release_update @model.release_update
         end
 
         # gitleaks pre-receive hook, its configuration and the script that

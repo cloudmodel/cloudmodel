@@ -69,6 +69,22 @@ describe CloudModel::Services::Forgejo do
     end
   end
 
+  describe 'release_update' do
+    it 'follows the line of the channel with the health check on the service port' do
+      subject.port = 3010
+      spec = subject.release_update
+      expect(spec[:line]).to eq CloudModel::ForgejoReleases.line('lts')
+      expect(spec).to include name: 'forgejo', binary: '/usr/bin/forgejo', unit: 'forgejo', health_url: 'http://127.0.0.1:3010/api/healthz'
+      expect(spec[:fingerprint]).to eq CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_RELEASE_KEY
+    end
+
+    it 'leaves a pinned release alone' do
+      subject.forgejo_release_channel = 'pinned'
+      subject.forgejo_version = '15.0.9'
+      expect(subject.release_update).to be_nil
+    end
+  end
+
   describe 'release channel' do
     before do
       allow(CloudModel::ForgejoReleases).to receive(:table).and_return(

@@ -100,6 +100,25 @@ module CloudModel
         runner_version.presence || CloudModel::Workers::Components::ForgejoRunnerComponentWorker::FORGEJO_RUNNER_VERSION
       end
 
+      # What the guest's `forgejo-runner-update` needs to follow the major
+      # release line (minor releases of the runner stay compatible); see
+      # {CloudModel::Workers::Mixins::ReleaseUpdates}.
+      # @return [Hash, nil] nil when {#runner_version} pins a release
+      def release_update
+        return nil if runner_version.present?
+
+        {
+          name: 'forgejo-runner',
+          binary: '/usr/local/bin/forgejo-runner',
+          line: effective_runner_version[/\A\d+/],
+          releases_url: 'https://code.forgejo.org/api/v1/repos/forgejo/runner/releases',
+          download_url: 'https://code.forgejo.org/forgejo/runner/releases/download',
+          fingerprint: CloudModel::Workers::Components::ForgejoComponentWorker::FORGEJO_RELEASE_KEY,
+          unit: 'forgejo_runner',
+          health_url: nil
+        }
+      end
+
       # @return [CloudModel::Services::Forgejo, nil] the linked Forgejo service
       def forgejo_service
         return nil if forgejo_service_id.blank?
