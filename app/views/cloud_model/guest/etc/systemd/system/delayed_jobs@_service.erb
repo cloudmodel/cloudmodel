@@ -2,12 +2,17 @@
 <%- path = "/var/www/rails/current" %>
 Description=Delayed Job Worker
 After=syslog.target network.target
-AssertPathExists=<%= path %>
 
 [Service]
 Type=forking
 RemainAfterExit=no
-WorkingDirectory=<%= path %>
+# A guest deployed before its first release (or booted with none) waits
+# for it instead of giving up: an AssertPathExists was never retried, so
+# the unit stayed dead after the release came. The `-` lets the wait start
+# without the directory; the worker itself starts in it.
+WorkingDirectory=-<%= path %>
+TimeoutStartSec=infinity
+ExecStartPre=/bin/sh -c 'until [ -e <%= path %>/bin/delayed_job ]; do sleep 30; done'
 PIDFile=/tmp/delayed_job.%i.pid
 
 # The app's own environment (passenger_env_vars) — the same the web app

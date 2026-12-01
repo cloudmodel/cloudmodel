@@ -1,11 +1,15 @@
 [Unit]
 Description=CloudModel Monitoring Worker
 After=syslog.target network.target
-AssertPathExists=/var/www/rails/current
 
 [Service]
 Type=simple
-WorkingDirectory=/var/www/rails/current
+# Waits for the app's first release instead of giving up (an
+# AssertPathExists was never retried, so the unit stayed dead after the
+# release came); the `-` lets the wait start without the directory.
+WorkingDirectory=-/var/www/rails/current
+TimeoutStartSec=infinity
+ExecStartPre=/bin/sh -c 'until [ -e /var/www/rails/current/Gemfile ]; do sleep 30; done'
 
 ExecStart=/bin/bash -lc 'RAILS_ENV=production /usr/local/ruby/bin/bundle exec rake cloudmodel:monitoring:check'
 KillSignal=SIGINT
