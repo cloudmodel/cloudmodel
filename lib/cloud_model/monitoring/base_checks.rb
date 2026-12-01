@@ -35,8 +35,8 @@ module CloudModel
         if @subject.respond_to? :set
           @subject.set attrs
         else
-          # Not every subject is a Mongoid document — API client API models
-          # (e.g. auth repositories) persist through their regular update.
+          # Not every subject is a Mongoid document — API client models
+          # (remote resources) persist through their regular update.
           @subject.update attrs
         end
         record_sample
