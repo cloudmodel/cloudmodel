@@ -1,16 +1,40 @@
 #!/bin/bash
-# Rendered by cloudmodel, do not edit on the guest. Forgejo has no global git
-# hooks: it generates hooks/pre-receive.d/gitea per repository. This links the
-# secret scanning hook next to it in every repository; run at boot, after
-# provisioning and by forgejo_hooks.timer for repositories created since.
+# Rendered by cloudmodel, do not edit on the guest. Links the secret scanning
+# hook where Forgejo's pre-receive hook runs it; run at boot, after
+# provisioning and by forgejo_hooks.timer.
+#
+# Forgejo >= 16 keeps its hooks in one place (core.hooksPath = <git home>/hooks)
+# and runs everything in <git home>/hooks/pre-receive.d: one link there covers
+# every repository, new ones included (they no longer get a hooks directory).
+# The links in the repositories are removed then, so a push is scanned once.
+#
+# Forgejo < 16 has no global hooks: it generates hooks/pre-receive.d/gitea per
+# repository, and the hook is linked next to it in every repository.
 set -u
-root=/var/lib/forgejo/data/forgejo-repositories
-hook=/etc/forgejo/hooks/pre-receive.d/secrets
+root=${REPO_ROOT:-/var/lib/forgejo/data/forgejo-repositories}
+central=${GIT_HOME:-/var/lib/forgejo/data/home}/hooks/pre-receive.d
+hook=${HOOK:-/etc/forgejo/hooks/pre-receive.d/secrets}
+
+linked_to_hook() { [ -L "$1" ] && [ "$(readlink "$1")" = "$hook" ]; }
+
+if [ -d "$central" ]; then
+  if ! linked_to_hook "$central/00-secrets"; then
+    ln -sfn "$hook" "$central/00-secrets" && echo "secret scanning hook linked for all repositories ($central)"
+  fi
+  removed=0
+  for link in "$root"/*/*.git/hooks/pre-receive.d/00-secrets; do
+    linked_to_hook "$link" || continue
+    rm -f "$link" && removed=$((removed + 1))
+  done
+  [ "$removed" -gt 0 ] && echo "per-repository secret scanning links removed from $removed repositories"
+  exit 0
+fi
+
 linked=0
 for repo in "$root"/*/*.git; do
   dir="$repo/hooks/pre-receive.d"
   [ -d "$dir" ] || continue
-  [ -L "$dir/00-secrets" ] && [ "$(readlink "$dir/00-secrets")" = "$hook" ] && continue
+  linked_to_hook "$dir/00-secrets" && continue
   ln -sfn "$hook" "$dir/00-secrets" && linked=$((linked + 1))
 done
 [ "$linked" -gt 0 ] && echo "secret scanning hook linked into $linked repositories"
