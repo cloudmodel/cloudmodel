@@ -27,7 +27,7 @@ fi
 <%== model.runner_registration_command(runner) %>
 <% end -%>
 <% if model.secret_scanning -%>
-# Secret scanning hook into every repository (new ones get it from forgejo_hooks.timer).
+# Secret scanning hook: global from Forgejo 16 on, else into every repository (new ones get it from forgejo_hooks.timer).
 /etc/forgejo/link-hooks.sh
 <% end -%>
 echo "forgejo provisioning done"

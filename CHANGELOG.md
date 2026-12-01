@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Forgejo secret scanning on Forgejo 16 and later: `link-hooks.sh` links the
+  gitleaks hook once into Forgejo's global hooks
+  (`<APP_DATA_PATH>/home/hooks/pre-receive.d`, run by the central pre-receive
+  hook for every repository) and removes the per-repository links. Since 16
+  new repositories get no `hooks/pre-receive.d`, so the per-repository links
+  would have left them unscanned. Before 16 nothing changes.
 - **Forgejo release channel** (`forgejo_release_channel`): `lts` (default),
   `current` (newest stable line) or `pinned` (`forgejo_version`). LTS and
   current resolve from `config/forgejo_releases.yml`, checked against
