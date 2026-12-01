@@ -24,7 +24,7 @@ ExecStartPre=-/sbin/zpool import -f <%= zpool.name.to_s.shellescape%>
 ExecStartPre=-/bin/sh -c '/usr/bin/incus admin init --preseed < /etc/cloud_model/incus_preseed.yaml'
 # Keep the bridge on the intended config should it have drifted.
 ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.address <%= host.private_address %>/<%= host.private_network.subnet %>
-ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.nat true
+ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.nat false
 ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv6.address none
 
 <%- else -%>

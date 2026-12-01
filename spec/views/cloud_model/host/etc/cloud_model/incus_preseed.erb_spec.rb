@@ -10,7 +10,7 @@ describe "cloud_model/host/etc/cloud_model/incus_preseed", type: :view do
     preseed = YAML.safe_load(rendered)
     expect(preseed['networks']).to eq [{
       'name' => 'lxdbr0', 'type' => 'bridge',
-      'config' => {'ipv4.address' => "#{host.private_address}/25", 'ipv4.nat' => 'true', 'ipv6.address' => 'none'}
+      'config' => {'ipv4.address' => "#{host.private_address}/25", 'ipv4.nat' => 'false', 'ipv6.address' => 'none'}
     }]
     expect(preseed['storage_pools']).to eq [
       {'name' => 'default', 'driver' => 'zfs', 'config' => {'source' => 'guests'}},

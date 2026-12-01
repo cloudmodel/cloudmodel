@@ -54,6 +54,7 @@ describe "cloud_model/host/etc/systemd/system/guest_zpool_service", type: :view 
     expect(rendered).to include "ExecStartPre=-/sbin/zpool create guests mirror sdc7 sdd7\n"
     expect(rendered).to include "ExecStartPre=-/bin/sh -c '/usr/bin/incus admin init --preseed < /etc/cloud_model/incus_preseed.yaml'\n"
     expect(rendered).to include "ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.address #{host.private_address}/25\n"
+    expect(rendered).to include "ExecStartPre=-/usr/bin/incus network set lxdbr0 ipv4.nat false\n"
     expect(rendered).not_to include 'lxd init'
     expect(rendered).not_to include '/usr/bin/lxc'
   end

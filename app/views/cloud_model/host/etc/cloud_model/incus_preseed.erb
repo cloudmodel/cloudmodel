@@ -8,7 +8,11 @@ networks:
   type: bridge
   config:
     ipv4.address: <%= host.private_address %>/<%= host.private_network.subnet %>
-    ipv4.nat: "true"
+    # No NAT of Incus' own: it masquerades in a table of its own, so the
+    # host's rules that leave the private network unmasqueraded cannot stop
+    # it, and every connection to another host's guest would carry the
+    # host's address. The host's firewall does the outbound NAT.
+    ipv4.nat: "false"
     ipv6.address: none
 storage_pools:
 - name: default
