@@ -109,6 +109,14 @@ describe CloudModel::Workers::Services::JitsiWorker do
         expect(uploads['/usr/local/lib/jitsi-oidc/jitsi_oidc.py']).to eq '/cloud_model/guest/usr/local/lib/jitsi-oidc/jitsi_oidc.py'
       end
 
+      it 'lets the logged-in hosts pass the lobby, guests still wait' do
+        model.lobby_autostart = true
+        subject.write_config
+        script = commands.join("\n")
+        expect(script).to include %q(sed -i '/^\s*lobby_muc = "lobby.meet.example.com"/a\    muc_lobby_whitelist = { "meet.example.com" }')
+        expect(script).not_to include 'muc_lobby_whitelist = { "guest.meet.example.com" }'
+      end
+
       it 'enables the relying party unit' do
         allow(host).to receive(:exec)
         allow(subject).to receive(:mkdir_p)
@@ -140,6 +148,8 @@ describe CloudModel::Workers::Services::JitsiWorker do
       expect(commands.join("\n")).to include '"lobby_autostart";'
       expect(commands.join("\n")).to include '"persistent_lobby";'
       expect(uploads).to have_key '/usr/share/jitsi-meet/prosody-plugins/mod_lobby_autostart.lua'
+      # open rooms have no authenticated hosts to let through
+      expect(commands.join("\n")).not_to include 'muc_lobby_whitelist'
     end
 
     it 'serves background, palette and stylesheet through dynamic branding and plugin.head.html' do
@@ -147,12 +157,16 @@ describe CloudModel::Workers::Services::JitsiWorker do
       model.background_svg = '<svg/>'
       model.custom_theme_json = '{"palette": {"action01": "#377584"}}'
       model.custom_css = 'body { color: red; }'
+      model.watermark_svg = '<svg id="logo"/>'
+      model.watermark_link = 'https://example.com'
       subject.write_config
       branding = JSON.parse uploads['/usr/share/jitsi-meet/static/branding.json']
       expect(branding).to eq(
         'backgroundColor' => '#0c1216',
         'backgroundImageUrl' => 'https://meet.example.com/images/background.svg',
-        'customTheme' => {'palette' => {'action01' => '#377584'}}
+        'customTheme' => {'palette' => {'action01' => '#377584'}},
+        'logoImageUrl' => 'https://meet.example.com/images/watermark.svg',
+        'logoClickUrl' => 'https://example.com'
       )
       expect(uploads['/usr/share/jitsi-meet/images/background.svg']).to eq '<svg/>'
       expect(uploads['/usr/share/jitsi-meet/static/theme.css']).to eq 'body { color: red; }'

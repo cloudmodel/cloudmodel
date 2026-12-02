@@ -90,6 +90,10 @@ module CloudModel
           branding[:backgroundColor] = @model.default_background if @model.default_background.present?
           branding[:backgroundImageUrl] = "https://#{host}/images/background.svg" if @model.background_svg.present?
           branding[:customTheme] = @model.custom_theme if @model.custom_theme.present?
+          # With dynamic branding the corner logo comes from here, not from
+          # interface_config: without logoImageUrl it disappears.
+          branding[:logoImageUrl] = "https://#{host}/images/watermark.svg" if @model.watermark_svg.present?
+          branding[:logoClickUrl] = @model.watermark_link if @model.watermark_link.present?
           branding
         end
 
@@ -293,6 +297,24 @@ module CloudModel
             fi
             grep -q '"persistent_lobby"' "$f"
             grep -q '"lobby_autostart"' "$f"
+          SH
+          whitelist_lobby_for_hosts host if @model.restricted_room_creation?
+        end
+
+        # The lobby is on before anyone is in the room, so the authenticated
+        # host would wait in it too ("asking to join", nobody to admit) and
+        # the conference expires. Users of the main domain — the only ones who
+        # can open a room once it is restricted — pass the lobby; guests of
+        # guest.<host> still wait for a moderator.
+        def whitelist_lobby_for_hosts host
+          prosody = "/etc/prosody/conf.avail/#{host}.cfg.lua"
+          chroot! @guest.deploy_path, <<~SH, "Failed to let jitsi hosts pass the lobby"
+            set -e
+            f=#{prosody.shellescape}
+            if ! grep -q '^\\s*muc_lobby_whitelist = { "#{host}" }' "$f"; then
+              sed -i '/^\\s*lobby_muc = "lobby.#{host}"/a\\    muc_lobby_whitelist = { "#{host}" }' "$f"
+            fi
+            grep -q '^\\s*muc_lobby_whitelist = { "#{host}" }' "$f"
           SH
         end
 
