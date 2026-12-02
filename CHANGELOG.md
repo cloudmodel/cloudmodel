@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Custom Forgejo UI theme** (`custom_theme_name`, default `custom`, and
+  `custom_theme_css`): the stylesheet goes to
+  `<custom path>/public/assets/css/theme-<name>.css` on the root image and
+  the theme is listed in `[ui] THEMES` next to Forgejo's built-in ones, so it
+  can be the default theme and users can still pick another. Kept to
+  overriding Forgejo's CSS variables on top of a built-in theme
+  (`@import "./theme-forgejo-auto.css";`), it survives upgrades; selectors
+  may not.
+- Forgejo: the `forgejo.service` drop-in creates the log root and the data
+  directory on the data volume before the chown; the volume shadows the
+  template's directories and `forgejo doctor` failed without the log root.
 - Forgejo secret scanning on Forgejo 16 and later: `link-hooks.sh` links the
   gitleaks hook once into Forgejo's global hooks
   (`<APP_DATA_PATH>/home/hooks/pre-receive.d`, run by the central pre-receive

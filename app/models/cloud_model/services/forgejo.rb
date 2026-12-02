@@ -50,6 +50,18 @@ module CloudModel
       #   @return [String, nil] custom SVG logo markup to override the default Forgejo logo
       field :logo_svg, type: String, default: nil
 
+      # @!attribute [rw] custom_theme_name
+      #   @return [String] name of the custom UI theme (`theme-<name>.css`);
+      #     offered next to the built-in themes when {#custom_theme_css} is set
+      field :custom_theme_name, type: String, default: "custom"
+
+      # @!attribute [rw] custom_theme_css
+      #   @return [String, nil] stylesheet of the custom UI theme. Best kept to
+      #     overriding Forgejo's CSS variables on top of a built-in theme
+      #     (`@import "./theme-forgejo-auto.css";`), which survives upgrades
+      #     better than selectors do.
+      field :custom_theme_css, type: String, default: nil
+
       # @!attribute [rw] secret_key
       #   @return [String, nil] global secret key for CSRF and session signing
       field :secret_key, type: String, default: nil
@@ -191,6 +203,12 @@ module CloudModel
       ACCOUNT_LINKING_MODES = %w[disabled login auto].freeze
       USERNAME_SOURCES = %w[nickname email userid].freeze
       RELEASE_CHANNELS = (CloudModel::ForgejoReleases::CHANNELS + %w[pinned]).freeze
+      # Forgejo's own `[ui] THEMES` default.
+      BUILTIN_THEMES = %w[
+        forgejo-auto forgejo-light forgejo-dark gitea-auto gitea-light gitea-dark
+        forgejo-auto-deuteranopia-protanopia forgejo-light-deuteranopia-protanopia forgejo-dark-deuteranopia-protanopia
+        forgejo-auto-tritanopia forgejo-light-tritanopia forgejo-dark-tritanopia
+      ].freeze
 
       validates :forgejo_release_channel, inclusion: { in: RELEASE_CHANNELS }
       validates :forgejo_version, presence: true, if: :forgejo_version_pinned?
@@ -199,6 +217,8 @@ module CloudModel
       validates :oidc_account_linking, inclusion: { in: ACCOUNT_LINKING_MODES }
       validates :oidc_username_source, inclusion: { in: USERNAME_SOURCES }
       validate :oidc_group_team_map_must_be_json
+      validates :custom_theme_name, format: { with: /\A[a-z0-9][a-z0-9_-]*\z/ }, exclusion: { in: BUILTIN_THEMES }, if: :custom_theme?
+      validates :default_theme, inclusion: { in: ->(service) { service.themes } }
 
       # @return [Boolean] whether an external OIDC login source should be configured
       def oidc?
@@ -216,6 +236,15 @@ module CloudModel
       end
 
       # @return [Boolean] whether the release is pinned in {#forgejo_version}
+      def custom_theme?
+        custom_theme_css.present?
+      end
+
+      # Themes users can choose from: the built-in ones and the custom theme.
+      def themes
+        custom_theme? ? BUILTIN_THEMES + [custom_theme_name] : BUILTIN_THEMES
+      end
+
       def forgejo_version_pinned?
         forgejo_release_channel == 'pinned'
       end

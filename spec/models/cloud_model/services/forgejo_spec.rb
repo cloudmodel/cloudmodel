@@ -8,6 +8,8 @@ describe CloudModel::Services::Forgejo do
   it { expect(subject).to have_field(:port).of_type(Integer).with_default_value_of 3000 }
   it { expect(subject).to have_field(:default_theme).of_type(String).with_default_value_of "forgejo-auto" }
   it { expect(subject).to have_field(:logo_svg).of_type(String) }
+  it { expect(subject).to have_field(:custom_theme_name).of_type(String).with_default_value_of "custom" }
+  it { expect(subject).to have_field(:custom_theme_css).of_type(String) }
   it { expect(subject).to have_field(:secret_key).of_type(String) }
   it { expect(subject).to have_field(:internal_token).of_type(String) }
   it { expect(subject).to have_field(:lfs_jwt_secret).of_type(String) }
@@ -201,6 +203,43 @@ describe CloudModel::Services::Forgejo do
     it 'should split the scopes on blanks and commas' do
       subject.oidc_scopes = 'openid, profile email  groups'
       expect(subject.oidc_scope_list).to eq %w[openid profile email groups]
+    end
+  end
+
+  describe 'custom theme' do
+    it 'should offer only the built-in themes without a stylesheet' do
+      expect(subject.custom_theme?).to eq false
+      expect(subject.themes).to eq described_class::BUILTIN_THEMES
+    end
+
+    it 'should add the custom theme to the choice when it has a stylesheet' do
+      subject.custom_theme_name = 'house'
+      subject.custom_theme_css = ':root { --color-primary: #123456; }'
+      expect(subject.themes.last).to eq 'house'
+      expect(subject.themes).to include 'forgejo-auto'
+    end
+
+    it 'should accept the custom theme as default' do
+      subject.custom_theme_name = 'house'
+      subject.custom_theme_css = ':root {}'
+      subject.default_theme = 'house'
+      subject.valid?
+      expect(subject.errors[:default_theme]).to be_empty
+    end
+
+    it 'should reject the custom theme as default without a stylesheet' do
+      subject.default_theme = 'custom'
+      subject.valid?
+      expect(subject.errors[:default_theme]).not_to be_empty
+    end
+
+    it 'should reject names that are no file name or shadow a built-in theme' do
+      subject.custom_theme_css = ':root {}'
+      ['../x', 'Has Space', '', 'forgejo-dark'].each do |name|
+        subject.custom_theme_name = name
+        subject.valid?
+        expect(subject.errors[:custom_theme_name]).not_to be_empty, name
+      end
     end
   end
 

@@ -67,6 +67,19 @@ describe CloudModel::Workers::Services::ForgejoWorker do
       subject.write_config
     end
 
+    context 'with a custom theme' do
+      before do
+        model.custom_theme_name = 'house'
+        model.custom_theme_css = ':root {}'
+      end
+
+      it 'should upload the stylesheet as theme-<name>.css into the custom path' do
+        expect(subject).to receive(:mkdir_p).with('/var/lib/lxc/test/rootfs/etc/forgejo/custom/public/assets/css/')
+        expect(subject).to receive(:upload_to_guest).with(':root {}', '/etc/forgejo/custom/public/assets/css/theme-house.css')
+        subject.write_config
+      end
+    end
+
     context 'without a custom logo' do
       it 'should create the custom path on the root image but upload no logo' do
         expect(subject).to receive(:mkdir_p).with('/var/lib/lxc/test/rootfs/etc/forgejo/custom')

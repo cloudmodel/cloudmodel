@@ -41,6 +41,9 @@ FROM = <%= model.effective_mail_from %>
 
 [ui]
 DEFAULT_THEME = <%= model.default_theme %>
+<% if model.custom_theme? %>
+THEMES = <%= model.themes * ',' %>
+<% end %>
 
 [service]
 REGISTER_EMAIL_CONFIRM = false

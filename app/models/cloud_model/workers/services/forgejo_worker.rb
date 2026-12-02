@@ -34,7 +34,7 @@ module CloudModel
           # service and every `forgejo` CLI call run as that user).
           chroot! @guest.deploy_path, "chown forgejo:forgejo /etc/forgejo/app.ini && chmod 640 /etc/forgejo/app.ini", "Failed to set app.ini ownership"
 
-          # Branding lives in the custom path on the root image (see
+          # Branding (logo, custom theme) lives in the custom path on the root image (see
           # Services::Forgejo::CUSTOM_PATH): the data volume is not mounted
           # during the deploy and would shadow anything placed under the work dir.
           custom = CloudModel::Services::Forgejo::CUSTOM_PATH
@@ -45,6 +45,12 @@ module CloudModel
 
             upload_to_guest @model.logo_svg, "#{dir_name}logo.svg"
             upload_to_guest @model.logo_svg, "#{dir_name}favicon.svg"
+          end
+          if @model.custom_theme?
+            dir_name = "#{custom}/public/assets/css/"
+            mkdir_p "#{@guest.deploy_path}#{dir_name}"
+
+            upload_to_guest @model.custom_theme_css, "#{dir_name}theme-#{@model.custom_theme_name}.css"
           end
           # forgejo serves these assets as its own user.
           chroot! @guest.deploy_path, "chown -R forgejo:forgejo #{custom} && find #{custom} -type f -exec chmod 644 {} +", "Failed to set custom path ownership"
