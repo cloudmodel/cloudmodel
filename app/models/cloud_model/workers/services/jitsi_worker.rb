@@ -17,9 +17,20 @@ module CloudModel
         INTERFACE_CONFIG = "#{WEB_ROOT}/interface_config.js".freeze
         BUILD_HOSTNAME = CloudModel::Workers::Components::JitsiComponentWorker::BUILD_HOSTNAME
 
+        OIDC_DIR = "/usr/local/lib/jitsi-oidc".freeze
+        OIDC_CONFIG = "/etc/jitsi/oidc/config.json".freeze
+        OIDC_USER = "jitsi-oidc".freeze
+        # Issuer/audience of the tokens the OIDC relying party signs
+        OIDC_APP_ID = "cloudmodel-oidc".freeze
+        JVB_CONF = "/etc/jitsi/videobridge/jvb.conf".freeze
+        MANAGED_MARKER = "managed by cloudmodel".freeze
+
         def write_config
           repoint_domain
           apply_secure_domain
+          apply_oidc
+          apply_lobby_autostart
+          apply_nat_mapping
           apply_welcome_page
 
           comment_sub_step "Brand jitsi UI"
@@ -35,7 +46,51 @@ module CloudModel
           set_interface_value "JITSI_WATERMARK_LINK", @model.watermark_link if @model.watermark_link.present?
           set_interface_value "DEFAULT_BACKGROUND", @model.default_background if @model.default_background.present?
 
+          apply_theme
           dedupe_nginx_directives
+        end
+
+        # Theme beyond interface_config: Jitsi's dynamic branding file
+        # (background color and image, `customTheme` palette) and an own
+        # stylesheet pulled in by `plugin.head.html`, the hook the package keeps
+        # empty for exactly this. Both live in the web root the container
+        # rebuild resets, so nothing has to be cleaned up when a field is emptied.
+        def apply_theme
+          host = @guest.external_hostname
+          return if host.blank?
+          config = "/etc/jitsi/meet/#{host}-config.js"
+          head = []
+
+          if @model.background_svg.present?
+            upload_to_guest @model.background_svg, "#{WEB_ROOT}/images/background.svg", "0644"
+          end
+
+          if @model.dynamic_branding?
+            comment_sub_step "Theme jitsi UI"
+            upload_to_guest theme_branding(host).to_json, "#{WEB_ROOT}/static/branding.json", "0644"
+            line = "config.dynamicBrandingUrl = 'https://#{host}/static/branding.json';"
+            chroot! @guest.deploy_path, <<~SH, "Failed to set jitsi dynamic branding"
+              sed -i "/^config.dynamicBrandingUrl = /d" #{config.shellescape}
+              printf '%s\\n' #{line.shellescape} >> #{config.shellescape}
+            SH
+          end
+
+          if @model.custom_css.present?
+            upload_to_guest @model.custom_css, "#{WEB_ROOT}/static/theme.css", "0644"
+            head << %Q(<link rel="stylesheet" href="/static/theme.css?v=#{Digest::SHA256.hexdigest(@model.custom_css)[0, 12]}">)
+          end
+
+          upload_to_guest head.join("\n"), "#{WEB_ROOT}/plugin.head.html", "0644" if head.any?
+        end
+
+        # Dynamic branding document (fetched by the web client from
+        # config.dynamicBrandingUrl).
+        def theme_branding host
+          branding = {}
+          branding[:backgroundColor] = @model.default_background if @model.default_background.present?
+          branding[:backgroundImageUrl] = "https://#{host}/images/background.svg" if @model.background_svg.present?
+          branding[:customTheme] = @model.custom_theme if @model.custom_theme.present?
+          branding
         end
 
         # Re-point the whole Jitsi stack from the build placeholder hostname to
@@ -103,18 +158,24 @@ module CloudModel
           true
         end
 
-        # "Secure domain": only registered XMPP users may open a room; guests
+        # "Secure domain": only authenticated users may open a room; guests
         # join running rooms anonymously via a guest.<host> vhost. Mirrors the
         # canonical Jitsi secure-domain setup: prosody main vhost switches to
-        # internal_hashed auth + a guest vhost is added, jicofo gets XMPP
+        # an authenticating provider + a guest vhost is added, jicofo gets
         # authentication, and config.js advertises the anonymous guest domain.
+        # The provider is prosody's own accounts (`internal_hashed`, jicofo
+        # type XMPP) or, with OIDC login, Jitsi tokens (`token`, jicofo type
+        # JWT; see {#apply_oidc}).
         # All edits are idempotent (guarded by grep) so redeploys are stable.
         def apply_secure_domain
-          return unless @model.secure_domain?
+          return unless @model.restricted_room_creation?
           host = @guest.external_hostname
           return if host.blank?
 
-          comment_sub_step "Configure jitsi secure domain"
+          oidc = @model.oidc?
+          comment_sub_step "Configure jitsi secure domain (#{oidc ? 'OIDC login' : 'XMPP accounts'})"
+          provider = oidc ? 'token' : 'internal_hashed'
+          jicofo_type = oidc ? 'JWT' : 'XMPP'
 
           prosody = "/etc/prosody/conf.avail/#{host}.cfg.lua"
           config  = "/etc/jitsi/meet/#{host}-config.js"
@@ -122,8 +183,8 @@ module CloudModel
 
           chroot! @guest.deploy_path, <<~SH, "Failed to configure jitsi secure domain"
             set -e
-            # 1. main vhost: require registered users
-            sed -i 's/authentication = "jitsi-anonymous"/authentication = "internal_hashed"/' #{prosody}
+            # 1. main vhost: require authenticated users
+            sed -i 's/authentication = "jitsi-anonymous"/authentication = "#{provider}"/' #{prosody}
             # 2. anonymous guest vhost (inserted before the conference component)
             if ! grep -q 'VirtualHost "guest.#{host}"' #{prosody}; then
               sed -i '/^Component "conference.#{host}"/i VirtualHost "guest.#{host}"\\n    authentication = "anonymous"\\n    c2s_require_encryption = false\\n' #{prosody}
@@ -138,15 +199,139 @@ module CloudModel
             if ! grep -qE "^\\s*anonymousdomain:" #{config}; then
               sed -i "s|^\\(\\s*\\)domain: '#{host}',|\\1domain: '#{host}',\\n\\1anonymousdomain: 'guest.#{host}',|" #{config}
             fi
-            # 5. jicofo: require XMPP authentication to open a room. The block
+            # 5. jicofo: require authentication to open a room. The block
             # lives at jicofo.authentication (top level) — nested under xmpp it
             # parses but is silently ignored ("Authentication service disabled").
             if ! grep -q 'authentication:' #{jicofo}; then
-              sed -i 's|^jicofo {|jicofo {\\n  authentication: {\\n    enabled: true\\n    type: XMPP\\n    login-url: "#{host}"\\n  }|' #{jicofo}
+              sed -i 's|^jicofo {|jicofo {\\n  authentication: {\\n    enabled: true\\n    type: #{jicofo_type}\\n    login-url: "#{host}"\\n  }|' #{jicofo}
             fi
           SH
 
-          provision_admin_user host
+          provision_admin_user host unless oidc
+        end
+
+        # OIDC login: prosody's main vhost accepts Jitsi tokens signed with an
+        # app secret, config.js sends a host who wants to open a room to the
+        # relying party (`tokenAuthUrl`), which logs them in at the provider and
+        # comes back with a token. The secret is drawn anew on every deploy —
+        # prosody and the relying party live in the same container, which a
+        # redeploy rebuilds anyway; tokens issued before simply expire.
+        def apply_oidc
+          return unless @model.oidc?
+          host = @guest.external_hostname
+          return if host.blank?
+
+          comment_sub_step "Configure jitsi OIDC login"
+          prosody = "/etc/prosody/conf.avail/#{host}.cfg.lua"
+          config  = "/etc/jitsi/meet/#{host}-config.js"
+          site    = "/etc/nginx/sites-available/#{host}.conf"
+          path    = CloudModel::Services::Jitsi::OIDC_ADAPTER_PATH
+          port    = CloudModel::Services::Jitsi::OIDC_ADAPTER_PORT
+          auth_url = "https://#{host}#{path}auth?room={room}"
+
+          # Token settings right below the main vhost's `authentication = "token"`
+          # (the only token vhost); stale or commented copies go first.
+          chroot! @guest.deploy_path, <<~SH, "Failed to configure jitsi token authentication"
+            set -e
+            sed -i -E '/^\\s*-*\\s*(app_id|app_secret|allow_empty_token)\\s*=/d' #{prosody.shellescape}
+            sed -i '/^\\s*authentication = "token"/a\\    app_id = "#{OIDC_APP_ID}"\\n    app_secret = "#{oidc_app_secret}"\\n    allow_empty_token = false' #{prosody.shellescape}
+            grep -q '^\\s*app_secret = "#{oidc_app_secret}"' #{prosody.shellescape}
+            sed -i '/^config.tokenAuthUrl = /d' #{config.shellescape}
+            printf '%s\\n' #{"config.tokenAuthUrl = '#{auth_url}';".shellescape} >> #{config.shellescape}
+            # The relying party behind Jitsi's own site, ahead of its room
+            # locations (a ^~ prefix wins over the regex ones anyway).
+            if ! grep -q '# #{MANAGED_MARKER}: oidc' #{site.shellescape}; then
+              sed -i '0,/^\\s*location = \\/http-bind/s||    location ^~ #{path} { # #{MANAGED_MARKER}: oidc\\n        proxy_pass http://127.0.0.1:#{port};\\n        proxy_set_header Host $host;\\n    }\\n\\n&|' #{site.shellescape}
+            fi
+            grep -q '# #{MANAGED_MARKER}: oidc' #{site.shellescape}
+            id -u #{OIDC_USER} >/dev/null 2>&1 || useradd -r -M -d /nonexistent -s /usr/sbin/nologin #{OIDC_USER}
+            mkdir -p #{OIDC_DIR} #{File.dirname(OIDC_CONFIG)}
+          SH
+
+          render_to_guest "/cloud_model/guest/usr/local/lib/jitsi-oidc/jitsi_oidc.py", "#{OIDC_DIR}/jitsi_oidc.py", 0644
+          upload_to_guest oidc_adapter_config(host).to_json, OIDC_CONFIG, "0640"
+          chroot! @guest.deploy_path, "chown root:#{OIDC_USER} #{OIDC_CONFIG}", "Failed to set jitsi OIDC config ownership"
+        end
+
+        # Settings of the relying party (read by the service user only).
+        def oidc_adapter_config host
+          {
+            port: CloudModel::Services::Jitsi::OIDC_ADAPTER_PORT,
+            public_url: "https://#{host}",
+            domain: host,
+            app_id: OIDC_APP_ID,
+            app_secret: oidc_app_secret,
+            discovery_url: @model.oidc_auto_discovery_url,
+            client_id: @model.oidc_client_id,
+            client_secret: @model.oidc_client_secret.presence,
+            scopes: @model.oidc_scopes.presence || "openid",
+            token_lifetime: @model.oidc_token_lifetime
+          }
+        end
+
+        # Every room starts with its lobby on: a small prosody module on the
+        # conference component fires the event mod_persistent_lobby (main vhost)
+        # turns into the lobby room.
+        def apply_lobby_autostart
+          return unless @model.lobby_autostart?
+          host = @guest.external_hostname
+          return if host.blank?
+
+          comment_sub_step "Switch on the jitsi lobby for every room"
+          prosody = "/etc/prosody/conf.avail/#{host}.cfg.lua"
+          render_to_guest "/cloud_model/guest/usr/share/jitsi-meet/prosody-plugins/mod_lobby_autostart.lua",
+            "#{WEB_ROOT}/prosody-plugins/mod_lobby_autostart.lua", 0644
+          chroot! @guest.deploy_path, <<~SH, "Failed to enable the jitsi lobby autostart"
+            set -e
+            f=#{prosody.shellescape}
+            # main vhost: the module list follows `VirtualHost "<host>"`
+            if ! grep -q '"persistent_lobby"' "$f"; then
+              sed -i '/^VirtualHost "#{host}"/,/modules_enabled = {/ s/modules_enabled = {/modules_enabled = {\\n        "persistent_lobby";/' "$f"
+            fi
+            if ! grep -q '"lobby_autostart"' "$f"; then
+              sed -i '/^Component "conference.#{host}" "muc"/,/modules_enabled = {/ s/modules_enabled = {/modules_enabled = {\\n        "lobby_autostart";/' "$f"
+            fi
+            grep -q '"persistent_lobby"' "$f"
+            grep -q '"lobby_autostart"' "$f"
+          SH
+        end
+
+        # The videobridge sits behind the host's NAT: its candidates must carry
+        # the guest's public address, or media only flows through TURN (if at
+        # all). A static ice4j mapping replaces the STUN lookup; coturn gets
+        # the same pair as its external-ip.
+        def apply_nat_mapping
+          public_ip = @guest.external_address.to_s
+          local_ip = @guest.private_address.to_s
+          return if public_ip.blank? || local_ip.blank? || public_ip == local_ip
+
+          comment_sub_step "Map jitsi videobridge #{local_ip} -> #{public_ip}"
+          block = <<~HOCON
+            # #{MANAGED_MARKER}: nat mapping
+            ice4j.harvest.mapping.stun.enabled = false
+            ice4j.harvest.mapping.static-mappings = [
+              { local-address = "#{local_ip}", public-address = "#{public_ip}", name = "cloudmodel" }
+            ]
+          HOCON
+          turn = "# #{MANAGED_MARKER}: nat mapping\nexternal-ip=#{public_ip}/#{local_ip}\n"
+          chroot! @guest.deploy_path, <<~SH, "Failed to set the jitsi videobridge NAT mapping"
+            sed -i '/^# #{MANAGED_MARKER}: nat mapping$/,$d' #{JVB_CONF}
+            printf '%s' #{block.shellescape} >> #{JVB_CONF}
+            # coturn relays for clients that cannot reach the bridge directly;
+            # it has to hand out the public address too
+            if [ -f /etc/turnserver.conf ]; then
+              sed -i '/^# #{MANAGED_MARKER}: nat mapping$/,/^external-ip=/d' /etc/turnserver.conf
+              printf #{turn.shellescape} >> /etc/turnserver.conf
+            fi
+          SH
+        end
+
+        def auto_start
+          super
+          return unless @model.oidc?
+          comment_sub_step "Add jitsi OIDC login to runlevel default"
+          render_to_remote "/cloud_model/guest/etc/systemd/system/jitsi-oidc.service", "#{@guest.deploy_path.shellescape}/etc/systemd/system/jitsi-oidc.service", 0644
+          @host.exec "ln -sf /etc/systemd/system/jitsi-oidc.service #{@guest.deploy_path.shellescape}/etc/systemd/system/multi-user.target.wants/"
         end
 
         # Register the room-opening account. The container is rebuilt from the
@@ -182,6 +367,10 @@ module CloudModel
         end
 
         private
+
+        def oidc_app_secret
+          @oidc_app_secret ||= SecureRandom.hex(32)
+        end
 
         # Rename the per-host files jitsi-meet created against the placeholder,
         # fixing the prosody conf.d and nginx sites-enabled symlinks.
@@ -234,7 +423,7 @@ module CloudModel
           old_re = old.gsub(%r{[.\[\]*^$\\/]}) { "\\#{$&}" }
           new_re = new.gsub(%r{[\\&/]}) { "\\#{$&}" }
           chroot! @guest.deploy_path,
-            "grep -rlF #{old.shellescape} /etc/prosody /etc/jitsi /etc/nginx 2>/dev/null | " \
+            "grep -rlF #{old.shellescape} /etc/prosody /etc/jitsi /etc/nginx /etc/turnserver.conf 2>/dev/null | " \
             "xargs -r sed -i #{"s/#{old_re}/#{new_re}/g".shellescape} || true",
             "Failed to rewrite jitsi hostname references"
         end

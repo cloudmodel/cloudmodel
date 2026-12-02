@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenID Connect login for Jitsi Meet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jitsi-oidc
+Group=jitsi-oidc
+ExecStart=/usr/bin/python3 -I /usr/local/lib/jitsi-oidc/jitsi_oidc.py /etc/jitsi/oidc/config.json
+Restart=always
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

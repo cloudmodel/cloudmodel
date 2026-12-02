@@ -14,6 +14,8 @@ describe CloudModel::Workers::Services::JitsiWorker do
       allow(guest).to receive(:deploy_path).and_return('/var/lib/lxc/test/rootfs')
       allow(subject).to receive(:comment_sub_step)
       allow(subject).to receive(:chroot!)
+      allow(guest).to receive(:external_address).and_return(nil)
+      allow(guest).to receive(:private_address).and_return('10.0.0.7')
     end
 
     context 'when the guest has no external hostname yet' do
@@ -35,6 +37,146 @@ describe CloudModel::Workers::Services::JitsiWorker do
         expect(subject).to receive(:chroot!).at_least(3).times
         expect { subject.write_config }.not_to raise_error
       end
+    end
+  end
+
+  describe 'OIDC login, lobby and NAT mapping' do
+    let(:commands) { [] }
+    let(:uploads) { {} }
+    # The scripts with shell escapes taken out (shellescaped words)
+    def plain(script) = script.gsub(/\\(.)/m, '\\1')
+
+    before do
+      allow(guest).to receive(:deploy_path).and_return('/var/lib/lxc/test/rootfs')
+      allow(guest).to receive(:external_hostname).and_return('meet.example.com')
+      allow(guest).to receive(:external_address).and_return('198.51.100.7')
+      allow(guest).to receive(:private_address).and_return('10.0.0.7')
+      allow(subject).to receive(:comment_sub_step)
+      allow(subject).to receive(:chroot!) { |_dir, cmd, _msg| commands << cmd }
+      allow(subject).to receive(:upload_to_guest) { |content, file, _perm| uploads[file] = content }
+      allow(subject).to receive(:render_to_guest) { |template, file, *_rest| uploads[file] = template }
+    end
+
+    context 'with OIDC login' do
+      before do
+        model.oidc_auto_discovery_url = 'https://id.example.com/.well-known/openid-configuration'
+        model.oidc_client_id = 'meet-client'
+        model.oidc_client_secret = 's3cret'
+      end
+
+      it 'switches the main vhost to tokens and jicofo to JWT instead of XMPP accounts' do
+        model.admin_user = 'admin'
+        model.admin_password = 'pw'
+        subject.write_config
+        script = commands.join("\n")
+        expect(script).to include 'authentication = "token"'
+        expect(script).to include 'type: JWT'
+        expect(script).not_to include 'type: XMPP'
+        expect(script).not_to include 'prosodyctl register admin'
+        expect(script).to include 'VirtualHost "guest.meet.example.com"'
+      end
+
+      it 'shares one fresh secret between prosody and the relying party' do
+        subject.write_config
+        config = JSON.parse uploads['/etc/jitsi/oidc/config.json']
+        expect(config['app_secret']).to match(/\A\h{64}\z/)
+        expect(commands.join("\n")).to include %Q(app_secret = "#{config['app_secret']}")
+        expect(config).to include(
+          'public_url' => 'https://meet.example.com',
+          'domain' => 'meet.example.com',
+          'discovery_url' => 'https://id.example.com/.well-known/openid-configuration',
+          'client_id' => 'meet-client',
+          'client_secret' => 's3cret',
+          'port' => CloudModel::Services::Jitsi::OIDC_ADAPTER_PORT
+        )
+      end
+
+      it 'hands sed escaped newlines, never literal ones (a literal newline ends the sed command)' do
+        model.lobby_autostart = true
+        subject.write_config
+        sed_programs = commands.join("\n").scan(/sed -i (?:-E )?'([^']*)'/).flatten
+        expect(sed_programs).not_to be_empty
+        sed_programs.each { |program| expect(program).not_to include "\n" }
+        expect(commands.join("\n")).to include 'app_id = "cloudmodel-oidc"\n    app_secret'
+        expect(commands.join("\n")).to include '0,/^\s*location = \/http-bind/'
+      end
+
+      it 'points config.js at the relying party and puts it behind the jitsi site' do
+        subject.write_config
+        script = plain commands.join("\n")
+        expect(script).to include "config.tokenAuthUrl = 'https://meet.example.com/oidc/auth?room={room}';"
+        expect(script).to include "proxy_pass http://127.0.0.1:#{CloudModel::Services::Jitsi::OIDC_ADAPTER_PORT};"
+        expect(uploads['/usr/local/lib/jitsi-oidc/jitsi_oidc.py']).to eq '/cloud_model/guest/usr/local/lib/jitsi-oidc/jitsi_oidc.py'
+      end
+
+      it 'enables the relying party unit' do
+        allow(host).to receive(:exec)
+        allow(subject).to receive(:mkdir_p)
+        allow(subject).to receive(:render_to_remote)
+        expect(subject).to receive(:render_to_remote).with('/cloud_model/guest/etc/systemd/system/jitsi-oidc.service', '/var/lib/lxc/test/rootfs/etc/systemd/system/jitsi-oidc.service', 0644)
+        expect(host).to receive(:exec).with('ln -sf /etc/systemd/system/jitsi-oidc.service /var/lib/lxc/test/rootfs/etc/systemd/system/multi-user.target.wants/')
+        subject.auto_start
+      end
+    end
+
+    context 'with a secure domain and no OIDC' do
+      before { model.secure_domain = true }
+
+      it 'keeps the XMPP accounts and renders no relying party' do
+        subject.write_config
+        script = commands.join("\n")
+        expect(script).to include 'authentication = "internal_hashed"'
+        expect(script).to include 'type: XMPP'
+        expect(script).not_to include 'tokenAuthUrl'
+        expect(uploads).not_to have_key '/etc/jitsi/oidc/config.json'
+      end
+    end
+
+    it 'renders the lobby module and enables it only when asked' do
+      subject.write_config
+      expect(commands.join("\n")).not_to include 'lobby_autostart'
+      model.lobby_autostart = true
+      subject.write_config
+      expect(commands.join("\n")).to include '"lobby_autostart";'
+      expect(commands.join("\n")).to include '"persistent_lobby";'
+      expect(uploads).to have_key '/usr/share/jitsi-meet/prosody-plugins/mod_lobby_autostart.lua'
+    end
+
+    it 'serves background, palette and stylesheet through dynamic branding and plugin.head.html' do
+      model.default_background = '#0c1216'
+      model.background_svg = '<svg/>'
+      model.custom_theme_json = '{"palette": {"action01": "#377584"}}'
+      model.custom_css = 'body { color: red; }'
+      subject.write_config
+      branding = JSON.parse uploads['/usr/share/jitsi-meet/static/branding.json']
+      expect(branding).to eq(
+        'backgroundColor' => '#0c1216',
+        'backgroundImageUrl' => 'https://meet.example.com/images/background.svg',
+        'customTheme' => {'palette' => {'action01' => '#377584'}}
+      )
+      expect(uploads['/usr/share/jitsi-meet/images/background.svg']).to eq '<svg/>'
+      expect(uploads['/usr/share/jitsi-meet/static/theme.css']).to eq 'body { color: red; }'
+      expect(uploads['/usr/share/jitsi-meet/plugin.head.html']).to match %r{\A<link rel="stylesheet" href="/static/theme.css\?v=\h{12}">\z}
+      expect(plain(commands.join("\n"))).to include "config.dynamicBrandingUrl = 'https://meet.example.com/static/branding.json';"
+    end
+
+    it 'leaves the theme alone without theme fields' do
+      subject.write_config
+      expect(uploads.keys.grep(/branding|plugin.head|theme.css/)).to be_empty
+      expect(commands.join("\n")).not_to include 'dynamicBrandingUrl'
+    end
+
+    it 'maps the private address of the videobridge and coturn to the public one' do
+      subject.write_config
+      script = plain commands.join("\n")
+      expect(script).to include 'local-address = "10.0.0.7", public-address = "198.51.100.7"'
+      expect(script).to include 'external-ip=198.51.100.7/10.0.0.7'
+    end
+
+    it 'skips the NAT mapping without a public address' do
+      allow(guest).to receive(:external_address).and_return(nil)
+      subject.write_config
+      expect(commands.join("\n")).not_to include 'static-mappings'
     end
   end
 

@@ -10,6 +10,66 @@ describe CloudModel::Services::Jitsi do
   it { expect(subject).to have_field(:stun_port).of_type(Integer).with_default_value_of 3478 }
   it { expect(subject).to have_field(:turn_port).of_type(Integer).with_default_value_of 5349 }
 
+  it { expect(subject).to have_field(:lobby_autostart).of_type(Mongoid::Boolean).with_default_value_of false }
+  it { expect(subject).to have_field(:oidc_auto_discovery_url).of_type(String).with_default_value_of nil }
+  it { expect(subject).to have_field(:oidc_client_id).of_type(String).with_default_value_of nil }
+  it { expect(subject).to have_field(:oidc_client_secret).of_type(String).with_default_value_of nil }
+  it { expect(subject).to have_field(:oidc_scopes).of_type(String).with_default_value_of 'openid profile email' }
+  it { expect(subject).to have_field(:oidc_token_lifetime).of_type(Integer).with_default_value_of 8 * 3600 }
+
+  describe 'custom_theme' do
+    it 'parses a JSON object and rejects anything else' do
+      subject.custom_theme_json = '{"palette": {"ui01": "#1e2a35"}}'
+      expect(subject.custom_theme).to eq('palette' => {'ui01' => '#1e2a35'})
+      subject.valid?
+      expect(subject.errors[:custom_theme_json]).to be_empty
+      ['[1]', '{nope'].each do |bad|
+        subject.custom_theme_json = bad
+        expect(subject.custom_theme).to be_nil
+        subject.valid?
+        expect(subject.errors[:custom_theme_json]).not_to be_empty
+      end
+    end
+  end
+
+  describe 'oidc?' do
+    it 'needs a discovery URL and a client id' do
+      expect(subject.oidc?).to eq false
+      subject.oidc_auto_discovery_url = 'https://id.example.com/.well-known/openid-configuration'
+      expect(subject.oidc?).to eq false
+      subject.oidc_client_id = 'client'
+      expect(subject.oidc?).to eq true
+    end
+  end
+
+  describe 'restricted_room_creation?' do
+    it 'is on with a secure domain or with OIDC login' do
+      expect(subject.restricted_room_creation?).to eq false
+      expect(described_class.new(secure_domain: true).restricted_room_creation?).to eq true
+      expect(described_class.new(oidc_auto_discovery_url: 'https://id.example.com/d', oidc_client_id: 'c').restricted_room_creation?).to eq true
+    end
+  end
+
+  describe 'validation' do
+    it 'accepts only an https discovery URL' do
+      subject.oidc_auto_discovery_url = 'http://id.example.com/.well-known/openid-configuration'
+      subject.valid?
+      expect(subject.errors[:oidc_auto_discovery_url]).not_to be_empty
+      subject.oidc_auto_discovery_url = 'https://id.example.com/.well-known/openid-configuration'
+      subject.valid?
+      expect(subject.errors[:oidc_auto_discovery_url]).to be_empty
+    end
+
+    it 'keeps the token lifetime between five minutes and a week' do
+      subject.oidc_token_lifetime = 60
+      subject.valid?
+      expect(subject.errors[:oidc_token_lifetime]).not_to be_empty
+      subject.oidc_token_lifetime = 3600
+      subject.valid?
+      expect(subject.errors[:oidc_token_lifetime]).to be_empty
+    end
+  end
+
   describe 'kind' do
     it 'should return :jitsi' do
       expect(subject.kind).to eq :jitsi

@@ -1,0 +1,13 @@
+-- Rendered by cloudmodel: switches the lobby on for every new room, so a
+-- participant waits until a moderator admits them. Needs mod_persistent_lobby
+-- on the main virtual host (it handles the event) and moderators who can admit.
+local util = module:require "util";
+local is_healthcheck_room = util.is_healthcheck_room;
+
+module:hook("muc-room-pre-create", function (event)
+    local room = event.room;
+    if is_healthcheck_room(room.jid) then
+        return;
+    end
+    prosody.events.fire_event("create-persistent-lobby-room", { room = room; });
+end);

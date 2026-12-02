@@ -72,6 +72,94 @@ module CloudModel
       #   @return [String, nil] password for {#admin_user}
       field :admin_password, type: String, default: nil
 
+      # @!attribute [rw] background_svg
+      #   @return [String, nil] SVG markup shown behind the pre-join screen,
+      #     lobby and empty conference (dynamic branding `backgroundImageUrl`)
+      field :background_svg, type: String, default: nil
+
+      # @!attribute [rw] custom_theme_json
+      #   @return [String, nil] JSON object passed to Jitsi as dynamic branding
+      #     `customTheme` (`palette`, `typography`, …: Jitsi's own theme tokens,
+      #     one palette — Jitsi has no light/dark switch)
+      field :custom_theme_json, type: String, default: nil
+
+      # @!attribute [rw] custom_css
+      #   @return [String, nil] stylesheet loaded after Jitsi's own CSS
+      #     (through `plugin.head.html`); may use `prefers-color-scheme` for the
+      #     parts that are plain CSS
+      field :custom_css, type: String, default: nil
+
+      # @!attribute [rw] lobby_autostart
+      #   @return [Boolean] every room starts with its lobby switched on, so a
+      #     participant waits until a moderator admits them. Only useful with
+      #     moderators who can admit (a secure domain or OIDC login).
+      field :lobby_autostart, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] oidc_auto_discovery_url
+      #   @return [String, nil] OpenID Connect discovery document of the
+      #     identity provider (`…/.well-known/openid-configuration`). Together
+      #     with {#oidc_client_id} it switches the guest to OIDC login: opening
+      #     a room requires a login at the provider, guests still join running
+      #     rooms anonymously. Jitsi only understands its own JWTs, so a small
+      #     relying party in the guest ({OIDC_ADAPTER_PATH}) turns the login
+      #     into a Jitsi token. Replaces the XMPP accounts of {#secure_domain}.
+      field :oidc_auto_discovery_url, type: String, default: nil
+
+      # @!attribute [rw] oidc_client_id
+      #   @return [String, nil] client id registered at the provider; its
+      #     redirect URI is `https://<external hostname>/oidc/callback`
+      field :oidc_client_id, type: String, default: nil
+
+      # @!attribute [rw] oidc_client_secret
+      #   @return [String, nil] client secret (confidential client); blank for a
+      #     public client, which then relies on PKCE alone
+      field :oidc_client_secret, type: String, default: nil
+
+      # @!attribute [rw] oidc_scopes
+      #   @return [String] space separated scopes requested at the provider
+      field :oidc_scopes, type: String, default: "openid profile email"
+
+      # @!attribute [rw] oidc_token_lifetime
+      #   @return [Integer] lifetime of the Jitsi token in seconds. Prosody
+      #     checks it on connect and on stream resumption, so it bounds how long
+      #     a host can rejoin without logging in again.
+      field :oidc_token_lifetime, type: Integer, default: 8 * 3600
+
+      # URL path below which the relying party is served (Jitsi's nginx site).
+      OIDC_ADAPTER_PATH = "/oidc/".freeze
+      # Loopback port of the relying party inside the guest.
+      OIDC_ADAPTER_PORT = 8095
+
+      validates :oidc_auto_discovery_url, format: {with: %r{\Ahttps://[^\s]+\z}, message: :invalid}, allow_blank: true
+      validates :oidc_token_lifetime, numericality: {only_integer: true, greater_than_or_equal_to: 300, less_than_or_equal_to: 7 * 86400}
+
+      validate :custom_theme_json_must_be_an_object
+
+      # @return [Hash, nil] {#custom_theme_json} parsed, nil when blank or invalid
+      def custom_theme
+        return nil if custom_theme_json.blank?
+        parsed = JSON.parse(custom_theme_json)
+        parsed.is_a?(Hash) ? parsed : nil
+      rescue JSON::ParserError
+        nil
+      end
+
+      # @return [Boolean] whether a dynamic branding file is served
+      def dynamic_branding?
+        default_background.present? || background_svg.present? || custom_theme.present?
+      end
+
+      # @return [Boolean] whether rooms are opened through an OIDC login
+      def oidc?
+        oidc_auto_discovery_url.present? && oidc_client_id.present?
+      end
+
+      # @return [Boolean] whether opening a room needs an authenticated user
+      #   (XMPP accounts or OIDC); guests join running rooms anonymously either way
+      def restricted_room_creation?
+        secure_domain? || oidc?
+      end
+
 
       def kind
         :jitsi
@@ -137,6 +225,13 @@ module CloudModel
         status['threads']                   = stats['threads']
         status['version']                   = stats['version']
         status
+      end
+
+      private
+
+      def custom_theme_json_must_be_an_object
+        return if custom_theme_json.blank? || custom_theme
+        errors.add :custom_theme_json, :invalid
       end
 
     end

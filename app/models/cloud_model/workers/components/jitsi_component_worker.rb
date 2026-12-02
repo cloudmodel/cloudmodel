@@ -33,6 +33,11 @@ module CloudModel
           chroot! build_path, "echo 'jitsi-videobridge2 jitsi-videobridge/jvb-hostname string #{BUILD_HOSTNAME}' | debconf-set-selections", "Failed to preseed jvb hostname"
           chroot! build_path, "echo 'jitsi-meet-web-config jitsi-meet/cert-choice select Generate a new self-signed certificate (You will later get a chance to obtain a Let'\\''s encrypt certificate)' | debconf-set-selections", "Failed to preseed cert choice"
           chroot! build_path, "DEBIAN_FRONTEND=noninteractive apt-get install -y jitsi-meet", "Failed to install jitsi-meet"
+
+          # Interpreter of the OIDC relying party the service worker renders
+          # when the service logs in through OpenID Connect (standard library
+          # only, so no further packages).
+          chroot! build_path, "DEBIAN_FRONTEND=noninteractive apt-get install -y python3", "Failed to install python3"
         end
       end
     end

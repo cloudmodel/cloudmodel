@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Jitsi login through OpenID Connect** (`oidc_auto_discovery_url`,
+  `oidc_client_id`, `oidc_client_secret`, `oidc_scopes`,
+  `oidc_token_lifetime`): Jitsi only accepts its own JWTs, so the deploy
+  renders a small relying party into the guest (`jitsi-oidc.service`, Python
+  standard library only, on the loopback behind Jitsi's nginx site at
+  `/oidc/`). It logs the host in at the provider (authorization code with
+  PKCE), reads the profile from the userinfo endpoint and returns to the room
+  with a Jitsi token. Prosody's main virtual host switches to `token`
+  authentication with an app secret drawn anew on every deploy, jicofo to
+  `JWT`, config.js gets `tokenAuthUrl`; guests still join running rooms
+  anonymously through the guest domain. Register
+  `https://<external hostname>/oidc/callback` as redirect URI. Without OIDC the
+  secure domain keeps prosody's own accounts.
+- **Jitsi lobby for every room** (`lobby_autostart`): a prosody module on the
+  conference component opens each room with its lobby on
+  (`mod_persistent_lobby` on the main virtual host).
+- **Jitsi theme** (`background_svg`, `custom_theme_json`, `custom_css`): a
+  dynamic branding file (`static/branding.json`: background color and image,
+  Jitsi's `customTheme` palette) and a stylesheet pulled in by
+  `plugin.head.html`.
+- Jitsi behind the host's NAT: the videobridge gets a static ice4j mapping
+  from the guest's private to its external address instead of a STUN lookup,
+  coturn the same pair as `external-ip`; the re-point from the build hostname
+  now also rewrites `/etc/turnserver.conf`. The component installs `python3`.
+
 - **Custom Forgejo UI theme** (`custom_theme_name`, default `custom`, and
   `custom_theme_css`): the stylesheet goes to
   `<custom path>/public/assets/css/theme-<name>.css` on the root image and
