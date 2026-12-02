@@ -4,3 +4,10 @@
 # (health ended up on the dedup column). This list works on ZFS 0.7+.
 echo "<<<zpools>>>"
 /sbin/zpool list -p -H -o name,size,alloc,free,expandsz,frag,cap,dedup,health,altroot
+
+# The part of the ARC the kernel may reclaim counts as available memory
+# (CloudModel::MemAvailability); MemAvailable leaves the ARC out entirely.
+if [ -r /proc/spl/kstat/zfs/arcstats ]; then
+  echo "<<<zfs_arc>>>"
+  awk 'NR > 2 && $1 ~ /^(size|c_min|c_max|mru_evictable_data|mru_evictable_metadata|mfu_evictable_data|mfu_evictable_metadata)$/ { print $1, $3 }' /proc/spl/kstat/zfs/arcstats
+fi

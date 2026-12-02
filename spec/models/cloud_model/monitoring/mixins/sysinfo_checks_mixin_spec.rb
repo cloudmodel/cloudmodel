@@ -83,6 +83,33 @@ describe CloudModel::Monitoring::Mixins::SysinfoChecksMixin do
 
       subject.check_mem_usage
     end
+
+    # mem in kB, zfs_arc in bytes: 1000 kB total, 250 kB available, ARC of
+    # 500 kB with c_min 100 kB and 300 kB evictable => 550 kB available
+    let(:arc_sys_info) { {
+      'mem' => {'mem_total' => '1000 kB', 'mem_available' => '250 kB'},
+      'zfs_arc' => {'size' => 500 * 1024, 'c_min' => 100 * 1024, 'mru_evictable_data' => 100 * 1024, 'mfu_evictable_data' => 200 * 1024}
+    } }
+
+    it 'should count the reclaimable ARC of a host as available' do
+      allow(subject).to receive(:data).and_return({system: arc_sys_info})
+      expect(subject).to receive(:do_check_value).with(:mem_usage, 45.0, anything, anything)
+
+      subject.check_mem_usage
+    end
+
+    context 'on a guest' do
+      let(:guest) { double CloudModel::Guest, host: host }
+      subject { CloudModel::Monitoring::GuestChecks.new guest, skip_header: true }
+      before { allow(guest).to receive(:is_a?) { |klass| klass == CloudModel::Guest } }
+
+      it 'should not credit the host ARC it sees in /proc/spl' do
+        allow(subject).to receive(:data).and_return({system: arc_sys_info})
+        expect(subject).to receive(:do_check_value).with(:mem_usage, 75.0, anything, anything)
+
+        subject.check_mem_usage
+      end
+    end
   end
 
   describe 'check_disks_usage' do
@@ -179,6 +206,14 @@ describe CloudModel::Monitoring::Mixins::SysinfoChecksMixin do
     it 'should compute memory usage percentage' do
       allow(subject).to receive(:data).and_return({system: {'mem' => {'mem_total' => '1000', 'mem_available' => '250'}}})
       expect(subject.sysinfo_sample_metrics).to eq 'mem.usage' => 75.0
+    end
+
+    it 'should credit the reclaimable ARC and record its size' do
+      allow(subject).to receive(:data).and_return({system: {
+        'mem' => {'mem_total' => '1000 kB', 'mem_available' => '250 kB'},
+        'zfs_arc' => {'size' => 500 * 1024, 'c_min' => 100 * 1024, 'mfu_evictable_data' => 300 * 1024}
+      }})
+      expect(subject.sysinfo_sample_metrics).to eq 'mem.usage' => 45.0, 'mem.arc' => 50.0, 'mem.arc_reclaimable' => 30.0
     end
 
     it 'should compute per-mount disk usage and skip loop / zero-size devices' do

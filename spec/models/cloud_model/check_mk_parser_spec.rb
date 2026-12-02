@@ -55,6 +55,11 @@ describe CloudModel::CheckMkParser do
       expect(result['zpools']['guests'][:dedup]).to eq '1.00'
     end
 
+    it 'should parse the zfs_arc section as integers' do
+      result = CloudModel::CheckMkParser.parse "<<<zfs_arc>>>\nsize 139800000000\nc_min 8400000000\n"
+      expect(result['zfs_arc']).to eq 'size' => 139800000000, 'c_min' => 8400000000
+    end
+
     it 'should parse multiple sections' do
       input = "<<<check_mk>>>\nVersion: 2.2.0\n<<<mem>>>\nMemTotal: 8192 kB\n"
       result = CloudModel::CheckMkParser.parse input

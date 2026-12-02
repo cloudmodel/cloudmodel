@@ -388,6 +388,10 @@ module CloudModel
             when 'ntp', 'kernel_log', 'updates', 'edac', 'cgroup_limits', 'versions'
               key, value = line.strip.split(' ', 2)
               hash[context][key] = value if key
+            when 'zfs_arc'
+              # `<name> <bytes>` from /proc/spl/kstat/zfs/arcstats
+              key, value = line.strip.split(' ', 2)
+              hash[context][key] = value.to_i if key and value
             when 'packages'
               # name<TAB>version<TAB>arch — full dpkg inventory for auditing
               name, version, arch = line.strip.split("\t")

@@ -745,10 +745,8 @@ module CloudModel
     end
 
     def mem_usage
-      if check_result = monitoring_last_check_result and sys_info = check_result['system'] and mem_info = sys_info['mem']
-        total = memory_size
-        available = mem_info['mem_available'].to_i * 1024
-        100.0 * (total - available) / total
+      if check_result = monitoring_last_check_result and sys_info = check_result['system']
+        CloudModel::MemAvailability.usage_percentage sys_info
       end
     end
 

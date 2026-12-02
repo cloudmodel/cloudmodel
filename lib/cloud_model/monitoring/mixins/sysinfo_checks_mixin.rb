@@ -34,16 +34,18 @@ module CloudModel
         end
 
         def check_mem_usage
-          if sys_info = data[:system] and sys_info['mem']
-            total = sys_info['mem']['mem_total'].to_i
-            available = sys_info['mem']['mem_available'].to_i
-            usage = 100.0 * (total - available) / total
-
+          if sys_info = data[:system] and usage = CloudModel::MemAvailability.usage_percentage(sys_info, arc: arc_counts_as_available?)
             do_check_value :mem_usage, usage, {
               critical: 95,
               warning: 90
               }, unit: '%'
           end
+        end
+
+        # Only a host's own ARC is memory it can reclaim; a guest sees the
+        # host's /proc/spl, so never credit a guest with it.
+        def arc_counts_as_available?
+          !@subject.is_a?(CloudModel::Guest)
         end
 
         def check_disks_usage
@@ -260,9 +262,15 @@ module CloudModel
 
           if mem = sys_info['mem']
             total = mem['mem_total'].to_i
-            available = mem['mem_available'].to_i
-            if total > 0
-              metrics['mem.usage'] = 100.0 * (total - available) / total
+            if usage = CloudModel::MemAvailability.usage_percentage(sys_info, arc: arc_counts_as_available?)
+              metrics['mem.usage'] = usage
+            end
+
+            # ARC size and its reclaimable part in percent of RAM, so the
+            # graphs show what mem.usage credits as available.
+            if arc_counts_as_available? and total > 0 and arc = sys_info['zfs_arc'] and arc['size']
+              metrics['mem.arc'] = 100.0 * arc['size'].to_i / 1024 / total
+              metrics['mem.arc_reclaimable'] = 100.0 * CloudModel::MemAvailability.arc_reclaimable_bytes(arc) / 1024 / total
             end
 
             swap_total = mem['swap_total'].to_i

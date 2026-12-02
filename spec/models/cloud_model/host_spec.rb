@@ -911,6 +911,23 @@ describe CloudModel::Host do
     end
   end
 
+  describe 'mem_usage' do
+    it 'should count the reclaimable ARC as available' do
+      allow(subject).to receive(:monitoring_last_check_result).and_return({
+        'system' => {
+          'mem' => {'mem_total' => '1000 kB', 'mem_available' => '250 kB'},
+          'zfs_arc' => {'size' => 500 * 1024, 'c_min' => 100 * 1024, 'mfu_evictable_data' => 300 * 1024}
+        }
+      })
+      expect(subject.mem_usage).to eq 45.0
+    end
+
+    it 'should return nil if no monitoring data' do
+      allow(subject).to receive(:monitoring_last_check_result).and_return(nil)
+      expect(subject.mem_usage).to eq nil
+    end
+  end
+
   describe 'cpu_usage' do
     it 'should return cpu percentage from cgroup_cpu' do
       allow(subject).to receive(:monitoring_last_check_result).and_return({
