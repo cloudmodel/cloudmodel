@@ -368,6 +368,12 @@ module CloudModel
 
         private
 
+        # Whether a TLS nginx service of this guest writes the guest's
+        # certificate to /etc/nginx/ssl/<external hostname>.{crt,key}.
+        def nginx_tls?
+          @guest.services.any? { |s| s.is_a?(CloudModel::Services::Nginx) && s.ssl_supported? }
+        end
+
         def oidc_app_secret
           @oidc_app_secret ||= SecureRandom.hex(32)
         end
@@ -389,14 +395,12 @@ module CloudModel
             for ext in crt key; do
               [ -f /etc/jitsi/meet/#{old}.$ext ] && mv -f /etc/jitsi/meet/#{old}.$ext /etc/jitsi/meet/#{new}.$ext || true
             done
-            # Prefer the real certificate cloudmodel deployed for this guest (its
-            # nginx service ssl_cert, written to /etc/nginx/ssl before services
-            # are configured) over the package's self-signed one, so the web UI
-            # serves a trusted cert. Symlink so later cert renewals stay live.
-            if [ -f /etc/nginx/ssl/#{new}.crt ] && [ -f /etc/nginx/ssl/#{new}.key ]; then
-              ln -sf /etc/nginx/ssl/#{new}.crt /etc/jitsi/meet/#{new}.crt
-              ln -sf /etc/nginx/ssl/#{new}.key /etc/jitsi/meet/#{new}.key
-            fi
+            # Prefer the real certificate of the guest's nginx service over the
+            # package's self-signed one, for the web UI and coturn alike.
+            # Symlinks so cert renewals stay live. Decided from the guest
+            # definition, not from the files: the nginx service may come after
+            # this one and write /etc/nginx/ssl only later in the deploy.
+            #{nginx_tls? ? "ln -sf /etc/nginx/ssl/#{new}.crt /etc/jitsi/meet/#{new}.crt\n            ln -sf /etc/nginx/ssl/#{new}.key /etc/jitsi/meet/#{new}.key" : ': # no TLS nginx service in this guest'}
             # nginx site
             if [ -f /etc/nginx/sites-available/#{old}.conf ]; then
               mv -f /etc/nginx/sites-available/#{old}.conf /etc/nginx/sites-available/#{new}.conf

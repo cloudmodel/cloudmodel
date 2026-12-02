@@ -4,7 +4,7 @@ require 'spec_helper'
 
 describe CloudModel::Workers::Services::JitsiWorker do
   let(:host) {double CloudModel::Host}
-  let(:guest) {double CloudModel::Guest, host: host}
+  let(:guest) {double CloudModel::Guest, host: host, services: []}
   let(:lxc) {double CloudModel::LxdContainer, guest: guest}
   let(:model) {CloudModel::Services::Jitsi.new}
   subject {CloudModel::Workers::Services::JitsiWorker.new lxc, model}
@@ -164,6 +164,21 @@ describe CloudModel::Workers::Services::JitsiWorker do
       subject.write_config
       expect(uploads.keys.grep(/branding|plugin.head|theme.css/)).to be_empty
       expect(commands.join("\n")).not_to include 'dynamicBrandingUrl'
+    end
+
+    it "links the nginx service's certificate even when that service is configured later" do
+      allow(guest).to receive(:services).and_return([model, CloudModel::Services::Nginx.new(ssl_supported: true)])
+      subject.write_config
+      script = commands.join("\n")
+      expect(script).to include 'ln -sf /etc/nginx/ssl/meet.example.com.crt /etc/jitsi/meet/meet.example.com.crt'
+      expect(script).to include 'ln -sf /etc/nginx/ssl/meet.example.com.key /etc/jitsi/meet/meet.example.com.key'
+      expect(script).not_to include '[ -f /etc/nginx/ssl/'
+    end
+
+    it 'keeps the package certificate without a TLS nginx service' do
+      allow(guest).to receive(:services).and_return([model, CloudModel::Services::Nginx.new(ssl_supported: false)])
+      subject.write_config
+      expect(commands.join("\n")).not_to include 'ln -sf /etc/nginx/ssl/'
     end
 
     it 'maps the private address of the videobridge and coturn to the public one' do
