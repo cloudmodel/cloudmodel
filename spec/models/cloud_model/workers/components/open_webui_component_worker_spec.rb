@@ -28,6 +28,7 @@ describe CloudModel::Workers::Components::OpenWebuiComponentWorker do
       expect(subject).to receive(:chroot!).with('/tmp/build', %r{/opt/open-webui/bin/python -m pip install --no-cache-dir torch --index-url https://download\.pytorch\.org/whl/cpu}, 'Failed to install PyTorch (CPU)').ordered
       expect(subject).to receive(:chroot!).with('/tmp/build', %r{pip install --no-cache-dir open-webui\\=\\=0\.13\.5}, 'Failed to install open-webui 0.13.5').ordered
       expect(subject).to receive(:chroot!).with('/tmp/build', /assert not torch\.version\.cuda/, 'PyTorch is not the CPU build').ordered
+      expect(subject).to receive(:chroot!).with('/tmp/build', /import importlib\.metadata as m, open_webui; assert m\.version\("open-webui"\) == "0\.13\.5"/, 'Open WebUI 0.13.5 not importable').ordered
       subject.build '/tmp/build'
     end
 

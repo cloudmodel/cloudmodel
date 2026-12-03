@@ -37,7 +37,9 @@ module CloudModel
           chroot! build_path, "#{venv_python} -m pip install --no-cache-dir torch --index-url #{TORCH_CPU_INDEX}", "Failed to install PyTorch (CPU)"
           chroot! build_path, "#{venv_python} -m pip install --no-cache-dir #{"open-webui==#{version}".shellescape}", "Failed to install open-webui #{version}"
           chroot! build_path, "#{venv_python} -c 'import torch; assert not torch.version.cuda, \"CUDA build of torch installed\"'", "PyTorch is not the CPU build"
-          chroot! build_path, "#{dir}/bin/open-webui --version </dev/null", "Open WebUI not runnable"
+          # The CLI has no top-level --version; check the installed package
+          # and that the application imports.
+          chroot! build_path, "#{venv_python} -c 'import importlib.metadata as m, open_webui; assert m.version(\"open-webui\") == \"#{version}\"'", "Open WebUI #{version} not importable"
 
           mkdir_p "#{build_path}/lib/systemd/system"
           render_to_remote "/cloud_model/guest/lib/systemd/system/open_webui.service", "#{build_path}/lib/systemd/system/open_webui.service"
