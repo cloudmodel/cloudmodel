@@ -24,6 +24,16 @@ map "$cloudmodel_basic_auth_network:$uri" $cloudmodel_basic_auth {
   default                       "<%=raw model.basic_auth_realm %>";
 }
 <%- end -%>
+<%- if model.passenger_supported? and model.passenger_root_query_regex -%>
+
+# "/" with one of these query parameters goes to the app (location = / in
+# server.d/passenger.conf): Passenger serves "/" from public/index.html unless
+# the root maps to a directory without it.
+map $args $cloudmodel_passenger_root {
+  "~<%=raw model.passenger_root_query_regex %>" /nonexistent;
+  default                       <%= model.www_root %>/current/public;
+}
+<%- end -%>
 
 <%-
 protocols = []
@@ -72,7 +82,8 @@ server {
   add_header X-Permitted-Cross-Domain-Policies "none" always;
   # add_header X-Robots-Tag "none" always;
   add_header X-XSS-Protection "1; mode=block;" always;
-  more_clear_headers 'Server' 'X-Powered-By' 'X-Runtime';
+  # Status: Passenger's CGI-style copy of the status line, only on app responses
+  more_clear_headers 'Server' 'X-Powered-By' 'X-Runtime' 'Status';
   add_header Content-Security-Policy "<%=raw model.content_security_policy %>" always;
   add_header Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" always;
 <%- if model.basic_auth? -%>

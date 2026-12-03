@@ -31,6 +31,22 @@ RSpec.describe 'cloud_model/guest/etc/nginx/server_d/passenger_conf', type: :vie
     CONF
   end
 
+  it 'sends / with a listed query parameter to the app through the mapped root' do
+    model.passenger_root_query_params = %w(author rest_route)
+
+    render template: 'cloud_model/guest/etc/nginx/server_d/passenger_conf', locals: { model: model }
+
+    expect(rendered).to match(/^  location = \/ \{\n    root\s+\$cloudmodel_passenger_root;\n  \}$/)
+  end
+
+  it 'renders no root location for another base location' do
+    model.passenger_root_query_params = %w(author)
+
+    render template: 'cloud_model/guest/etc/nginx/server_d/passenger_conf', locals: { model: model, location: '/app/' }
+
+    expect(rendered).not_to include 'location = /'
+  end
+
   it 'renders the configured minimum instances' do
     model.passenger_min_instances = 1
 

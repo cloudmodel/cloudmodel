@@ -24,6 +24,14 @@ location <%= location %> {
   passenger_app_env                 <%= model.passenger_env %>;
   passenger_preload_bundler         on;
 
+  <%- if location == '/' and model.passenger_root_query_regex -%>
+  # "/" with a parameter of passenger_root_query_params to the app, still as "/"
+  # (map in sites-available/cloudmodel.conf)
+  location = / {
+    root                            $cloudmodel_passenger_root;
+  }
+
+  <%- end -%>
   location ~ ^/assets/ {
     expires                         max;
     add_header                      Cache-Control public;

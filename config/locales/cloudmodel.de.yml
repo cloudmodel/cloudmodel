@@ -665,6 +665,8 @@ de:
         passenger_env: Rails-Umgebung
         passenger_max_pool_size: Max. App-Prozesse
         passenger_min_instances: Min. App-Prozesse
+        passenger_root_query_params: Query-Parameter, mit denen / an die App geht
+        passenger_root_query_params_string: Query-Parameter, mit denen / an die App geht
         delayed_jobs_supported: "Delayed::Job Service unterstützen"
         delayed_jobs_queues: "Delayed::Job Warteschlangen"
 

@@ -111,6 +111,7 @@ module CloudModel
         unsafe_inline_script_allowed unsafe_eval_script_allowed
         google_analytics_supported hubspot_forms_supported pingdom_supported
         reverse_proxy_for passenger_env passenger_env_vars passenger_max_pool_size passenger_min_instances rails_cable_supported
+        passenger_root_query_params
         basic_auth_supported basic_auth_realm basic_auth_private_network_bypass
         static_spa_fallback static_error_page_prefixes
         ssl_enforce_exceptions additional_mime_types
@@ -137,6 +138,15 @@ module CloudModel
       # names; anything else is skipped at render time. Useful to let a single
       # app image advertise a per-deployment hostname or similar.
       field :passenger_env_vars, type: Hash, default: {}
+      # Query parameters that hand "/" to the Passenger app instead of the
+      # static public/index.html (e.g. "author" for /?author=1). Passenger
+      # serves "/" from its page cache whatever the query string; with a
+      # listed parameter the root page is mapped to a directory that does not
+      # exist, so the app gets the request, still as "/". Empty: "/" is
+      # always static, as before.
+      field :passenger_root_query_params, type: Array, default: []
+      before_validation :normalize_passenger_root_query_params
+      validate :passenger_root_query_params_are_names
       field :delayed_jobs_supported, type: Mongoid::Boolean, default: false
       field :delayed_jobs_queues, type: Array, default: ['default']
       # Serve /cable (Rails ActionCable WebSocket) in a dedicated Passenger app
@@ -608,6 +618,35 @@ module CloudModel
       def additional_mime_types_are_valid
         bad = (additional_mime_types || {}).reject { |ext, type| ext.to_s.match?(/\A[a-z0-9]+\z/) && type.to_s.match?(%r{\A[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+\z}) }
         errors.add :additional_mime_types, :invalid if bad.any?
+      end
+
+      # Accepts "author, rest_route" and stores ["author", "rest_route"].
+      # @param value [String]
+      def passenger_root_query_params_string= value
+        self.passenger_root_query_params = value.to_s.split(/[\s,]+/)
+      end
+
+      # @return [String] the parameters as the form shows them
+      def passenger_root_query_params_string
+        Array(passenger_root_query_params).join(', ')
+      end
+
+      # nginx regex for $args matching one of the parameters as a whole name
+      # ("author" and "author=1", not "authors=1"); nil without parameters.
+      # @return [String, nil]
+      def passenger_root_query_regex
+        names = Array(passenger_root_query_params)
+        return if names.empty?
+        "(^|&)(#{names.map { |n| Regexp.escape(n) }.join('|')})(=|&|$)"
+      end
+
+      def normalize_passenger_root_query_params
+        self.passenger_root_query_params = Array(passenger_root_query_params).map { |p| p.to_s.strip }.reject(&:blank?).uniq
+      end
+
+      def passenger_root_query_params_are_names
+        bad = Array(passenger_root_query_params).reject { |p| p.match?(/\A[A-Za-z0-9_.-]+\z/) }
+        errors.add :passenger_root_query_params, :invalid if bad.any?
       end
 
       # Accepts "de", "/de/" or "de, fr" and stores ["de", "fr"].

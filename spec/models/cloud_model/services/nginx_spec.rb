@@ -79,6 +79,43 @@ describe CloudModel::Services::Nginx do
     end
   end
 
+  describe 'passenger root query params' do
+    it 'takes them as text and builds a regex matching whole parameter names' do
+      subject.passenger_root_query_params_string = 'author, rest_route  author'
+      subject.valid?
+
+      expect(subject.passenger_root_query_params).to eq %w(author rest_route)
+      expect(subject.passenger_root_query_params_string).to eq 'author, rest_route'
+      regex = Regexp.new(subject.passenger_root_query_regex)
+      expect('author=1').to match regex
+      expect('utm_source=x&rest_route=/wp/v2/users').to match regex
+      expect('author').to match regex
+      expect('authors=1').not_to match regex
+      expect('utm_source=author').not_to match regex
+    end
+
+    it 'has no regex without parameters' do
+      expect(subject.passenger_root_query_params).to eq []
+      expect(subject.passenger_root_query_regex).to be_nil
+    end
+
+    it 'escapes dots' do
+      subject.passenger_root_query_params = ['a.b']
+      expect(subject.passenger_root_query_regex).to eq '(^|&)(a\\.b)(=|&|$)'
+    end
+
+    it 'rejects names that could break the nginx config' do
+      subject.passenger_root_query_params = ['a"b', 'x;y', 'p|q']
+      subject.valid?
+
+      expect(subject.errors[:passenger_root_query_params]).to be_present
+    end
+
+    it 'goes live without a redeploy' do
+      expect(CloudModel::Services::Nginx::LIVE_SYNCABLE_ATTRIBUTES).to include 'passenger_root_query_params'
+    end
+  end
+
   describe 'static error page prefixes' do
     it 'takes them as text and stores bare paths' do
       subject.static_error_page_prefixes_string = '/de/, fr  en/'

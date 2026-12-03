@@ -33,6 +33,42 @@ RSpec.describe 'cloud_model/guest/etc/nginx/sites-available/cloudmodel_conf', ty
     expect(rendered).not_to include 'http2'
   end
 
+  it "clears Passenger's Status header with the other revealing headers" do
+    render_conf
+
+    expect(rendered).to match(/^\s*more_clear_headers 'Server' 'X-Powered-By' 'X-Runtime' 'Status';$/)
+  end
+
+  describe 'passenger root query params' do
+    before do
+      model.passenger_supported = true
+      model.passenger_root_query_params = %w(author rest_route)
+    end
+
+    it 'maps the root to a missing directory for the listed parameters, http level' do
+      render_conf
+
+      expect(rendered).to include <<~CONF
+        map $args $cloudmodel_passenger_root {
+          "~(^|&)(author|rest_route)(=|&|$)" /nonexistent;
+          default                       /var/www/rails/current/public;
+        }
+      CONF
+      expect(rendered.index('map $args')).to be < rendered.index('server {')
+    end
+
+    it 'renders no map without parameters or without Passenger' do
+      model.passenger_root_query_params = []
+      render_conf
+      expect(rendered).not_to include '$cloudmodel_passenger_root'
+
+      model.passenger_root_query_params = %w(author)
+      model.passenger_supported = false
+      render_conf
+      expect(rendered).not_to include '$cloudmodel_passenger_root'
+    end
+  end
+
   describe 'additional MIME types' do
     it 'adds them in an http-level types block' do
       model.additional_mime_types = { 'xsd' => 'application/xml' }

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Nginx: "/" with chosen query parameters to the Passenger app**
+  (`passenger_root_query_params`, live-syncable, empty by default): Passenger
+  serves "/" from `public/index.html` whatever the query string. With a listed
+  parameter (e.g. `author, rest_route`) a `map` on `$args` points the root of
+  `location = /` at a directory that does not exist, so Passenger finds no
+  page-cache file and hands the request to the app, still as "/". Other
+  requests to "/" stay static.
+- Nginx drops the `Status` header of Passenger responses (its CGI-style copy
+  of the status line) with `Server`, `X-Powered-By` and `X-Runtime`: it told
+  dynamic from static paths. No HTTP client reads it.
+- `Guest#destroy` stops the guest before anything is removed and keeps the
+  guest when that fails; a running container halts its own destroy
+  (`throw :abort`). The embedded containers' destroy callbacks ran before the
+  guest's `before_destroy :stop`, so a running container stayed on the host
+  while the guest left the database.
+
 - **Jitsi login through OpenID Connect** (`oidc_auto_discovery_url`,
   `oidc_client_id`, `oidc_client_secret`, `oidc_scopes`,
   `oidc_token_lifetime`): Jitsi only accepts its own JWTs, so the deploy
