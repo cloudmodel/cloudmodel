@@ -1687,6 +1687,23 @@ describe CloudModel::Guest do
     end
   end
 
+  describe 'destroy' do
+    it 'should stop the guest before its containers are destroyed' do
+      expect(subject).to receive(:stop).with(no_args).ordered.and_return true
+      expect(subject).to receive(:remove_external_address_resolution).ordered
+
+      expect(subject.destroy).to be_truthy
+    end
+
+    it 'should keep the guest if it cannot be stopped' do
+      allow(subject).to receive(:stop).and_return false
+      expect(subject).not_to receive(:remove_external_address_resolution)
+
+      expect(subject.destroy).to eq false
+      expect(subject.errors[:base]).to include "Could not stop the guest's containers"
+    end
+  end
+
   describe 'stop' do
     it 'should call stop on all running containers of guest with given options' do
       options = double

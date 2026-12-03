@@ -21,8 +21,16 @@ describe CloudModel::LxdContainer do
     it 'should prevent destroy if container is running' do
       allow(subject).to receive(:running?).and_return true
       expect do
-        expect(subject.before_destroy).to eq false
+        expect { subject.before_destroy }.to throw_symbol(:abort)
       end.to output("Can't destroy running container; stop it first\n").to_stdout
+    end
+
+    it 'should halt the destroy callbacks of a running container' do
+      allow(subject).to receive(:running?).and_return true
+      expect(subject).not_to receive(:destroy_container)
+      expect do
+        expect(subject.run_callbacks(:destroy) { true }).to eq false
+      end.to output(/Can't destroy running container/).to_stdout
     end
 
     it 'should be called when container is destroyed' do

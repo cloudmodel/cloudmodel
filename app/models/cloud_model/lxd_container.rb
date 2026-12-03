@@ -38,7 +38,7 @@ module CloudModel
     def before_destroy
       if running?
         puts "Can't destroy running container; stop it first"
-        return false
+        throw :abort
       end
 
       true

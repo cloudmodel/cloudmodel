@@ -105,7 +105,6 @@ module CloudModel
     before_validation :set_dhcp_private_address, :on => :create
     before_validation :set_mac_address, :on => :create
     before_save :stage_nginx_config_on_cpu_change
-    before_destroy    :stop
     after_destroy     :remove_external_address_resolution
 
     around_save :apply_current_lxd_container_config
@@ -805,6 +804,19 @@ module CloudModel
       rescue Exception => e
         return [false, e.to_s]
       end
+    end
+
+    # Stops the guest before anything is removed. The containers are embedded
+    # with cascade_callbacks, so Mongoid runs their destroy callbacks ahead of
+    # any before_destroy of the guest: a stop there came too late, a running
+    # container refused its removal and stayed on the host while the guest
+    # left the database.
+    def destroy options = nil
+      unless stop
+        errors.add :base, "Could not stop the guest's containers"
+        return false
+      end
+      super
     end
 
     def stop options={}
