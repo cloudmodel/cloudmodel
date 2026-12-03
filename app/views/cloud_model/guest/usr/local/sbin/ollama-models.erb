@@ -1,0 +1,27 @@
+#!/bin/sh
+# Rendered by cloudmodel on deploy; changes are overwritten.
+# Pulls the configured models and (re)creates the custom ones. Run on every
+# boot by ollama_models.service; a failed model does not stop the others.
+set -u
+export OLLAMA_HOST=127.0.0.1:<%== model.port %>
+
+i=0
+until /usr/local/bin/ollama list >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -ge 120 ]; then
+    echo "ollama did not answer within 10 minutes" >&2
+    exit 1
+  fi
+  sleep 5
+done
+
+failed=0
+<%- model.models_to_pull.each do |name| -%>
+echo "pull <%== name %>"
+/usr/local/bin/ollama pull <%== name.shellescape %> || { echo "pull of <%== name %> failed" >&2; failed=1; }
+<%- end -%>
+<%- model.custom_models.to_h.each_key do |name| -%>
+echo "create <%== name %>"
+/usr/local/bin/ollama create <%== name.shellescape %> -f <%== "#{CloudModel::Services::Ollama::MODELFILE_DIR}/#{worker.modelfile_name name}".shellescape %> || { echo "create of <%== name %> failed" >&2; failed=1; }
+<%- end -%>
+exit $failed

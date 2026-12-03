@@ -1,0 +1,19 @@
+[Unit]
+Description=Open WebUI
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=open-webui
+Group=open-webui
+WorkingDirectory=/var/lib/open-webui
+EnvironmentFile=/etc/open-webui/env
+ExecStart=/opt/open-webui/bin/open-webui serve --host 127.0.0.1 --port ${OPEN_WEBUI_PORT}
+Restart=always
+RestartSec=5s
+# The first start migrates the database and may download the embedding model.
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

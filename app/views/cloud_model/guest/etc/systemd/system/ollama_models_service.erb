@@ -1,0 +1,15 @@
+[Unit]
+Description=Pull and create the configured Ollama models
+After=ollama.service
+Requires=ollama.service
+
+[Service]
+Type=oneshot
+User=ollama
+Group=ollama
+ExecStart=/usr/local/sbin/ollama-models
+# The first pull downloads several gigabytes.
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

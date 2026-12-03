@@ -1,0 +1,18 @@
+[Unit]
+Description=Ollama model server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ollama
+Group=ollama
+WorkingDirectory=/var/lib/ollama
+EnvironmentFile=-/etc/default/ollama
+ExecStart=/usr/local/bin/ollama serve
+Restart=always
+RestartSec=5s
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

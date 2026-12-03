@@ -26,6 +26,8 @@ describe CloudModel::Services::Base do
         forgejo: CloudModel::Services::Forgejo,
         forgejo_runner: CloudModel::Services::ForgejoRunner,
         fleet: CloudModel::Services::Fleet,
+        ollama: CloudModel::Services::Ollama,
+        open_webui: CloudModel::Services::OpenWebui,
         fuseki: CloudModel::Services::Fuseki,
         jitsi: CloudModel::Services::Jitsi,
         solr: CloudModel::Services::Solr,

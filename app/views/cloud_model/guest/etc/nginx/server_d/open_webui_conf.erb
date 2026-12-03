@@ -1,0 +1,13 @@
+# Rendered by cloudmodel for the Open WebUI service; changes are overwritten.
+# Answers are streamed token by token: no buffering, long waits for a model
+# that is still loading or thinking.
+proxy_buffering off;
+proxy_cache off;
+proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+
+location = /static/custom.css {
+  alias <%== CloudModel::Services::OpenWebui::CUSTOM_CSS_PATH %>;
+  default_type text/css;
+  add_header Cache-Control "no-cache";
+}

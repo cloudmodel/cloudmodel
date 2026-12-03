@@ -90,6 +90,8 @@ module CloudModel
           forgejo: CloudModel::Services::Forgejo,
           forgejo_runner: CloudModel::Services::ForgejoRunner,
           fleet: CloudModel::Services::Fleet,
+          ollama: CloudModel::Services::Ollama,
+          open_webui: CloudModel::Services::OpenWebui,
           rake: CloudModel::Services::Rake,
           backup: CloudModel::Services::Backup,
           monitoring: CloudModel::Services::Monitoring,

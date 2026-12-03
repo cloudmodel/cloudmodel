@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Ollama service** (`:ollama`): the Ollama model server from the upstream
+  release archive (checked against the release's `sha256sum.txt`; the GPU
+  runtimes are left out of the template, a container gets no GPU), on
+  localhost only, cloud features off. `models` are pulled and
+  `custom_models` (name => Modelfile, e.g. a base model with its own system
+  prompt) created on every boot by `ollama_models.service`; the models live
+  in `/var/lib/ollama/models`, meant to be a data volume. Monitoring warns
+  about configured models that are not present.
+- **Open WebUI service** (`:open_webui`): the chat front end from PyPI in a
+  virtual environment, with the CPU build of PyTorch (PyPI's default is the
+  CUDA build with several gigabytes of GPU libraries). Talks to the guest's
+  Ollama service, sits behind the guest's nginx (an nginx snippet switches
+  proxy buffering off for streamed answers and serves `custom_css` as
+  `/static/custom.css`). Optional OIDC login (`oidc_*`; redirect URI
+  `https://<external hostname>/oauth/oidc/login/callback`) switches the login
+  form and sign-up off; `oidc_allowed_groups`/`oidc_admin_groups` map the
+  groups claim to access and administrators, accounts without a group wait
+  as `pending`. `webui_name` is shown with Open WebUI's own "(Open WebUI)"
+  suffix, whose license restricts changing its branding. Needs Python 3.11
+  or 3.12: Debian 12 or Ubuntu 24.04 guests.
 - **Nginx: "/" with chosen query parameters to the Passenger app**
   (`passenger_root_query_params`, live-syncable, empty by default): Passenger
   serves "/" from `public/index.html` whatever the query string. With a listed

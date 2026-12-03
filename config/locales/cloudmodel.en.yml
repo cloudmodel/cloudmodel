@@ -150,6 +150,12 @@ en:
         mariadb_beside_mysql: cannot run in a guest with a MySQL service
         forgejo_downgrade: "would move Forgejo back from %{from} to %{to}; Forgejo cannot run on a database migrated by a newer release line"
         fleet_needs_external_hostname: needs a guest with an external address (its hostname is Fleet's server URL)
+        ollama_needs_arch: "Ollama publishes Linux builds for %{arches} only, this host is %{arch}"
+        invalid_names: "contains invalid model names: %{names}"
+        needs_from: "needs a FROM line in the Modelfile of: %{names}"
+        open_webui_needs_ollama: needs an Ollama service in the same guest or an Ollama URL
+        open_webui_needs_external_hostname: needs a guest with an external address (its hostname is the URL users and the OIDC provider reach Open WebUI at)
+        open_webui_needs_python: "needs Python 3.11 or 3.12; %{os} has none of them (use %{oses})"
 
     models:
       cloud_model/host:
@@ -284,6 +290,12 @@ en:
       cloud_model/services/fleet:
         one: Fleet Service
         other: Fleet Services
+      cloud_model/services/ollama:
+        one: Ollama Service
+        other: Ollama Services
+      cloud_model/services/open_webui:
+        one: Open WebUI Service
+        other: Open WebUI Services
       cloud_model/services/forgejo_runner:
         one: Forgejo Actions Runner
         other: Forgejo Actions Runners
@@ -776,6 +788,11 @@ en:
     cloud_model/services/fleet:
       not_reachable: Service not reachable
       not_healthy: Fleet health check failed (database or Redis)
+    cloud_model/services/ollama:
+      not_reachable: Service not reachable
+      models_missing: Configured models not present (yet)
+    cloud_model/services/open_webui:
+      not_reachable: Service not reachable
     cloud_model/services/mongodb:
       not_reachable: Service not reachable
     cloud_model/services/nginx:
