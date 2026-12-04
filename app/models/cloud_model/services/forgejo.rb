@@ -167,8 +167,26 @@ module CloudModel
       field :oidc_group_team_map_removal, type: Mongoid::Boolean, default: false
 
       # @!attribute [rw] mailer_enabled
-      #   @return [Boolean] send mail through the guest's sendmail (msmtp relay)
+      #   @return [Boolean] send mail: through the guest's sendmail (msmtp
+      #     relay), or through an SMTP server when {#smtp_host} is set
       field :mailer_enabled, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] smtp_host
+      #   @return [String, nil] SMTP server to submit mail to (STARTTLS);
+      #     blank keeps the guest's sendmail
+      field :smtp_host, type: String, default: nil
+
+      # @!attribute [rw] smtp_port
+      #   @return [Integer] port of the SMTP server
+      field :smtp_port, type: Integer, default: 587
+
+      # @!attribute [rw] smtp_user
+      #   @return [String, nil] SMTP login; blank submits without authentication
+      field :smtp_user, type: String, default: nil
+
+      # @!attribute [rw] smtp_password
+      #   @return [String, nil] password of the SMTP login; written to app.ini only
+      field :smtp_password, type: String, default: nil
 
       # @!attribute [rw] mail_from
       #   @return [String, nil] sender address; blank uses `forgejo@<external hostname>`
@@ -215,6 +233,9 @@ module CloudModel
       validates :forgejo_version, format: { with: /\A\d+\.\d+\.\d+\z/ }, allow_blank: true
       validate :forgejo_release_must_not_go_back_a_line
       validates :oidc_account_linking, inclusion: { in: ACCOUNT_LINKING_MODES }
+      # A backtick or line break would end the quoted PASSWD value in app.ini.
+      validates :smtp_password, format: { without: /[`\r\n]/ }, allow_blank: true
+      validates :smtp_password, presence: true, if: -> { smtp_host.present? && smtp_user.present? }
       validates :oidc_username_source, inclusion: { in: USERNAME_SOURCES }
       validate :oidc_group_team_map_must_be_json
       validates :custom_theme_name, format: { with: /\A[a-z0-9][a-z0-9_-]*\z/ }, exclusion: { in: BUILTIN_THEMES }, if: :custom_theme?
@@ -282,6 +303,25 @@ module CloudModel
       # @return [String] sender address for notification mails
       def effective_mail_from
         mail_from.presence || "forgejo@#{guest.external_hostname}"
+      end
+
+      # @return [Boolean] whether mail goes to an SMTP server instead of sendmail
+      def mailer_smtp?
+        smtp_host.present?
+      end
+
+      # The keys of app.ini's [mailer] section below ENABLED, in order.
+      # The password is quoted in backticks, Forgejo's way to take it literally.
+      # @return [Hash{String => String, Integer}]
+      def mailer_settings
+        settings = if mailer_smtp?
+          smtp = { 'PROTOCOL' => 'smtp+starttls', 'SMTP_ADDR' => smtp_host, 'SMTP_PORT' => smtp_port.presence || 587 }
+          smtp.merge!('USER' => smtp_user, 'PASSWD' => "`#{smtp_password}`") if smtp_user.present?
+          smtp
+        else
+          { 'PROTOCOL' => 'sendmail', 'SENDMAIL_PATH' => '/usr/sbin/sendmail' }
+        end
+        settings.merge('FROM' => effective_mail_from)
       end
 
       def kind

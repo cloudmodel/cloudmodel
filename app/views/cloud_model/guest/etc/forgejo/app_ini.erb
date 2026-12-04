@@ -33,10 +33,10 @@ ENABLED = <%= model.packages_enabled ? 'true' : 'false' %>
 [mailer]
 ENABLED = <%= model.mailer_enabled ? 'true' : 'false' %>
 <% if model.mailer_enabled %>
-; Through the guest's sendmail (msmtp relays via the host).
-PROTOCOL = sendmail
-SENDMAIL_PATH = /usr/sbin/sendmail
-FROM = <%= model.effective_mail_from %>
+; <%= model.mailer_smtp? ? 'Submitted to the SMTP server with STARTTLS.' : "Through the guest's sendmail (msmtp relays via the host)." %>
+<% model.mailer_settings.each do |key, value| -%>
+<%= key %> = <%= value %>
+<% end -%>
 <% end %>
 
 [ui]

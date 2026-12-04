@@ -41,6 +41,10 @@ describe CloudModel::Services::Forgejo do
   it { expect(subject).to have_field(:oidc_username_source).of_type(String).with_default_value_of 'nickname' }
   it { expect(subject).to validate_inclusion_of(:oidc_username_source).to_allow('nickname', 'email', 'userid') }
   it { expect(subject).to have_field(:mailer_enabled).of_type(Mongoid::Boolean).with_default_value_of true }
+  it { expect(subject).to have_field(:smtp_host).of_type(String) }
+  it { expect(subject).to have_field(:smtp_port).of_type(Integer).with_default_value_of 587 }
+  it { expect(subject).to have_field(:smtp_user).of_type(String) }
+  it { expect(subject).to have_field(:smtp_password).of_type(String) }
   it { expect(subject).to have_field(:packages_enabled).of_type(Mongoid::Boolean).with_default_value_of true }
   it { expect(subject).to have_field(:actions_enabled).of_type(Mongoid::Boolean).with_default_value_of true }
   it { expect(subject).to have_field(:actions_default_url).of_type(String).with_default_value_of 'https://data.forgejo.org' }
@@ -50,6 +54,60 @@ describe CloudModel::Services::Forgejo do
   it { expect(subject).to have_field(:secret_scanning).of_type(Mongoid::Boolean).with_default_value_of true }
   it { expect(subject).to have_field(:secret_scanning_allowlist_paths).of_type(Array).with_default_value_of [] }
   it { expect(subject).to have_field(:gitleaks_version).of_type(String) }
+
+  describe 'mailer_settings' do
+    before { subject.mail_from = 'forgejo@git.example.com' }
+
+    it 'uses the guest sendmail without an SMTP host' do
+      expect(subject.mailer_smtp?).to be false
+      expect(subject.mailer_settings).to eq(
+        'PROTOCOL' => 'sendmail', 'SENDMAIL_PATH' => '/usr/sbin/sendmail', 'FROM' => 'forgejo@git.example.com'
+      )
+    end
+
+    it 'submits to the SMTP server with STARTTLS and the login' do
+      subject.attributes = { smtp_host: 'mail.example.com', smtp_user: 'forgejo', smtp_password: 'p+ss/w=rd' }
+      expect(subject.mailer_smtp?).to be true
+      expect(subject.mailer_settings).to eq(
+        'PROTOCOL' => 'smtp+starttls', 'SMTP_ADDR' => 'mail.example.com', 'SMTP_PORT' => 587,
+        'USER' => 'forgejo', 'PASSWD' => '`p+ss/w=rd`', 'FROM' => 'forgejo@git.example.com'
+      )
+    end
+
+    it 'leaves the login out without a user' do
+      subject.attributes = { smtp_host: 'relay.example.com', smtp_port: 25 }
+      expect(subject.mailer_settings.keys).to eq %w[PROTOCOL SMTP_ADDR SMTP_PORT FROM]
+      expect(subject.mailer_settings['SMTP_PORT']).to eq 25
+    end
+
+    it 'ends with the sender in both modes' do
+      expect(subject.mailer_settings.keys.last).to eq 'FROM'
+      subject.smtp_host = 'mail.example.com'
+      expect(subject.mailer_settings.keys.last).to eq 'FROM'
+    end
+  end
+
+  describe 'smtp_password' do
+    def errors_for attributes
+      subject.attributes = attributes
+      subject.valid?
+      subject.errors[:smtp_password]
+    end
+
+    it 'must not contain a backtick or a line break, which would end the quoted value' do
+      expect(errors_for(smtp_host: 'm', smtp_user: 'u', smtp_password: 'a`b')).not_to be_empty
+      expect(errors_for(smtp_host: 'm', smtp_user: 'u', smtp_password: "a\nb")).not_to be_empty
+    end
+
+    it 'is required once host and user are set' do
+      expect(errors_for(smtp_host: 'm', smtp_user: 'u', smtp_password: nil)).not_to be_empty
+      expect(errors_for(smtp_host: 'm', smtp_user: 'u', smtp_password: 'secret')).to be_empty
+    end
+
+    it 'is not required for sendmail' do
+      expect(errors_for(smtp_host: nil, smtp_user: nil, smtp_password: nil)).to be_empty
+    end
+  end
 
   describe 'components_needed' do
     let(:lts) { CloudModel::ForgejoReleases.version('lts') }

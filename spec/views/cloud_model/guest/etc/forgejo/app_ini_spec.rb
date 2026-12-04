@@ -24,4 +24,39 @@ RSpec.describe 'cloud_model/guest/etc/forgejo/app.ini', type: :view do
       "THEMES = #{(CloudModel::Services::Forgejo::BUILTIN_THEMES + ['house']) * ','}"
     ]
   end
+
+  describe 'the mailer section' do
+    def mailer_section
+      render template: 'cloud_model/guest/etc/forgejo/app_ini', locals: { guest: guest, model: model }
+      rendered[/^\[mailer\]\n.*?(?=^\[)/m]
+    end
+
+    it 'sends through the guest sendmail by default' do
+      section = mailer_section
+      expect(section).to include("ENABLED = true\n")
+      expect(section).to include("PROTOCOL = sendmail\n")
+      expect(section).to include("SENDMAIL_PATH = /usr/sbin/sendmail\n")
+      expect(section).to include("FROM = forgejo@git.example.com\n")
+      expect(section).not_to include('SMTP_ADDR')
+    end
+
+    it 'submits to the SMTP server with the login when a host is set' do
+      model.attributes = { smtp_host: 'mail.example.com', smtp_user: 'forgejo', smtp_password: 'p+ss/w=rd' }
+      section = mailer_section
+      expect(section).to include("PROTOCOL = smtp+starttls\n")
+      expect(section).to include("SMTP_ADDR = mail.example.com\n")
+      expect(section).to include("SMTP_PORT = 587\n")
+      expect(section).to include("USER = forgejo\n")
+      expect(section).to include("PASSWD = `p+ss/w=rd`\n")
+      expect(section).to include("FROM = forgejo@git.example.com\n")
+      expect(section).not_to include('sendmail')
+    end
+
+    it 'writes no mailer settings when mail is off' do
+      model.mailer_enabled = false
+      section = mailer_section
+      expect(section).to include("ENABLED = false\n")
+      expect(section).not_to include('PROTOCOL')
+    end
+  end
 end
