@@ -279,6 +279,12 @@ describe CloudModel::Workers::GuestWorker do
 
       subject.config_network
     end
+
+    it 'should render the msmtp config readable for services that are not root' do
+      expect(subject).to receive(:render_to_remote).with('/cloud_model/guest/etc/msmtprc', '/deploy/etc/msmtprc', 0644, guest: guest)
+
+      subject.config_network
+    end
   end
 
   describe 'config_firewall' do

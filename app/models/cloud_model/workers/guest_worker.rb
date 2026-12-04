@@ -257,8 +257,11 @@ module CloudModel
           mkdir_p "#{guest.deploy_path}/etc/systemd/system/network-online.target.wants"
           chroot guest.deploy_path, "ln -sf /lib/systemd/system/systemd-networkd-wait-online.service /etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service"
         end
-        # config mail out
-        render_to_remote "/cloud_model/guest/etc/msmtprc", "#{guest.deploy_path}/etc/msmtprc", guest: guest
+        # config mail out. World-readable: the file names only the relay and
+        # the sender, and services that are not root (PHP-FPM, Forgejo) call
+        # sendmail too — with the default 0600 msmtp gave up on them with
+        # EX_CONFIG (78).
+        render_to_remote "/cloud_model/guest/etc/msmtprc", "#{guest.deploy_path}/etc/msmtprc", 0644, guest: guest
 
         # LXD applied /etc/hostname and /etc/hosts through image templates on
         # container create; containers cloned from ZFS volumes get them here.
