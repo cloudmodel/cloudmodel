@@ -5,7 +5,7 @@ require 'spec_helper'
 describe CloudModel::Workers::Services::SolrWorker do
   let(:host) {double CloudModel::Host, lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd', incus?: false}
   let(:guest) {double CloudModel::Guest, host: host}
-  let(:lxc) {double CloudModel::LxdContainer, guest: guest, name: 'test-container'}
+  let(:lxc) {double CloudModel::LxdContainer, guest: guest, name: 'test-container', mounted?: false, mountpoint: '/var/lib/cloudmodel/deploy/test-container'}
   let(:model) {CloudModel::Services::Solr.new}
   subject {CloudModel::Workers::Services::SolrWorker.new lxc, model}
 
@@ -80,6 +80,34 @@ describe CloudModel::Workers::Services::SolrWorker do
       allow(host).to receive(:lxc_bin).and_return('incus')
       expect(host).to receive(:exec!).with("incus file push /tmp/solr/ #{lxc.name}/var/ -p -r && rm -rf /tmp/solr", 'Failed to upload SOLR Config to container')
       subject.write_config
+    end
+
+    context 'with the stopped container mounted for the deploy' do
+      before do
+        allow(lxc).to receive(:mounted?).and_return(true)
+        allow(subject).to receive(:own_in_rootfs)
+      end
+
+      it 'should copy the solr mirror into the rootfs instead of pushing it, which would take the deploy mount away' do
+        expect(host).not_to receive(:exec!).with(/file push/, anything)
+        expect(host).to receive(:exec!).with('mkdir -p /var/lib/cloudmodel/deploy/test-container/rootfs/opt && cp -a /tmp/opt/. /var/lib/cloudmodel/deploy/test-container/rootfs/opt/ && rm -rf /tmp/opt', 'Failed to upload SOLR Mirror to container')
+        subject.write_config
+      end
+
+      it 'should own the solr release as root, not all of /opt' do
+        expect(subject).to receive(:own_in_rootfs).with('/var/lib/cloudmodel/deploy/test-container/rootfs/opt/solr-9.0.0', uid: 0)
+        subject.write_config
+      end
+
+      it 'should copy the solr config into the rootfs' do
+        expect(host).to receive(:exec!).with('mkdir -p /var/lib/cloudmodel/deploy/test-container/rootfs/var/solr && cp -a /tmp/solr/. /var/lib/cloudmodel/deploy/test-container/rootfs/var/solr/ && rm -rf /tmp/solr', 'Failed to upload SOLR Config to container')
+        subject.write_config
+      end
+
+      it 'should own the solr config with the solr ids of the container' do
+        expect(subject).to receive(:own_in_rootfs).with('/var/lib/cloudmodel/deploy/test-container/rootfs/var/solr', uid: 999)
+        subject.write_config
+      end
     end
 
     it 'should render systemd service unit' do

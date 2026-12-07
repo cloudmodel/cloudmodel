@@ -27,7 +27,7 @@ module CloudModel
           # Patch log4j config to set path to log
           @host.exec "sed -i 's/solr\.log=logs/solr.log=\/var\/solr\/log/' #{install_path.shellescape}/solr-#{solr_version}/server/resources/log4j.properties"
 
-          @host.exec!("#{@host.lxc_bin} file push #{install_path.shellescape}/ #{@lxc.name}/ -p -r && rm -rf #{install_path.shellescape}", "Failed to upload SOLR Mirror to container")
+          push_tree install_path, '/', "Failed to upload SOLR Mirror to container", own: "opt/solr-#{solr_version}"
 
           comment_sub_step "Deploy SOLR Config #{@model.deploy_solr_image.name}"
           temp_file_name = "#{config_path.shellescape}.tar.bz2"
@@ -42,14 +42,7 @@ module CloudModel
           mkdir_p "#{config_path.shellescape}/cache"
           mkdir_p "#{config_path.shellescape}/data"
 
-          # Pushed into the running container with the container's solr ids
-          # (lxc file push maps them), not a raw host-range chown. Incus
-          # refuses ids on a recursive push ("Can't supply uid/gid/mode in
-          # recursive mode"); there the tree arrives root-owned and the
-          # unit's ExecStartPre (fix_perms.conf) hands /var/solr to solr
-          # before every start.
-          owner = @host.incus? ? '' : ' --uid 999 --gid 999'
-          @host.exec!("#{@host.lxc_bin} file push #{config_path.shellescape}/ #{@lxc.name}/var/ -p -r#{owner} && rm -rf #{config_path.shellescape}", "Failed to upload SOLR Config to container")
+          push_tree config_path, '/var/', "Failed to upload SOLR Config to container", uid: 999
 
           render_to_guest "/cloud_model/guest/etc/systemd/system/solr.service", "/etc/systemd/system/solr.service", 0755, guest: @guest, model: @model
         end
@@ -62,6 +55,44 @@ module CloudModel
           mkdir_p overlay_path
           render_to_remote "/cloud_model/guest/etc/systemd/system/solr.service.d/fix_perms.conf", "#{overlay_path}/fix_perms.conf"
           super
+        end
+
+        private
+
+        # Brings a directory tree from the host into the container, below
+        # `target` under its own name (/tmp/solr with '/var/' => /var/solr),
+        # and removes it on the host.
+        #
+        # Deploy of a stopped container: copied straight into the rootfs
+        # through the deploy mount, as upload_to_guest does. A `file push`
+        # makes the container manager mount the dataset itself and takes
+        # our mount away with it — every later step of the deploy then
+        # wrote into the empty mountpoint directory or failed. The rootfs is
+        # an unshifted clone, so the tree is owned with the container's own
+        # ids (see Workers::BaseWorker#own_in_rootfs).
+        #
+        # Running container: through the container manager, which maps the
+        # ids. Incus refuses ids on a recursive push ("Can't supply
+        # uid/gid/mode in recursive mode"); there the tree arrives
+        # root-owned and the unit's ExecStartPre (fix_perms.conf) hands
+        # /var/solr to solr before every start.
+        #
+        # @param source [String] directory on the host
+        # @param target [String] directory in the container, with trailing slash
+        # @param error [String] message when the transfer fails
+        # @param uid [Integer] owner (and group) of the tree in the container
+        # @param own [String] path below the rootfs to own instead of the
+        #   whole tree (a tree copied into a directory other things live in)
+        def push_tree source, target, error, uid: 0, own: nil
+          if @lxc.mounted?
+            rootfs = "#{@lxc.mountpoint}/rootfs"
+            dest = "#{rootfs}#{target}#{File.basename(source)}"
+            @host.exec!("mkdir -p #{dest.shellescape} && cp -a #{source.shellescape}/. #{dest.shellescape}/ && rm -rf #{source.shellescape}", error)
+            own_in_rootfs((own ? "#{rootfs}/#{own}" : dest).shellescape, uid: uid)
+          else
+            owner = uid == 0 || @host.incus? ? '' : " --uid #{uid} --gid #{uid}"
+            @host.exec!("#{@host.lxc_bin} file push #{source.shellescape}/ #{@lxc.name}#{target} -p -r#{owner} && rm -rf #{source.shellescape}", error)
+          end
         end
       end
     end
