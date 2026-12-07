@@ -3,7 +3,7 @@
 require 'spec_helper'
 
 describe CloudModel::Workers::Services::SolrWorker do
-  let(:host) {double CloudModel::Host, lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd'}
+  let(:host) {double CloudModel::Host, lxc_bin: 'lxc', lxc_path: '/usr/bin/lxc', virtualizer_dir: '/var/lib/lxd', incus?: false}
   let(:guest) {double CloudModel::Guest, host: host}
   let(:lxc) {double CloudModel::LxdContainer, guest: guest, name: 'test-container'}
   let(:model) {CloudModel::Services::Solr.new}
@@ -72,6 +72,13 @@ describe CloudModel::Workers::Services::SolrWorker do
     it 'should push solr config into the container owned by its solr user' do
       expect(host).not_to receive(:exec!).with(/chown -R 100999/, anything)
       expect(host).to receive(:exec!).with("lxc file push /tmp/solr/ #{lxc.name}/var/ -p -r --uid 999 --gid 999 && rm -rf /tmp/solr", 'Failed to upload SOLR Config to container')
+      subject.write_config
+    end
+
+    it 'should push solr config without ids on an Incus host, which refuses them on a recursive push' do
+      allow(host).to receive(:incus?).and_return(true)
+      allow(host).to receive(:lxc_bin).and_return('incus')
+      expect(host).to receive(:exec!).with("incus file push /tmp/solr/ #{lxc.name}/var/ -p -r && rm -rf /tmp/solr", 'Failed to upload SOLR Config to container')
       subject.write_config
     end
 

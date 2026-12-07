@@ -43,8 +43,13 @@ module CloudModel
           mkdir_p "#{config_path.shellescape}/data"
 
           # Pushed into the running container with the container's solr ids
-          # (lxc file push maps them), not a raw host-range chown.
-          @host.exec!("#{@host.lxc_bin} file push #{config_path.shellescape}/ #{@lxc.name}/var/ -p -r --uid 999 --gid 999 && rm -rf #{config_path.shellescape}", "Failed to upload SOLR Config to container")
+          # (lxc file push maps them), not a raw host-range chown. Incus
+          # refuses ids on a recursive push ("Can't supply uid/gid/mode in
+          # recursive mode"); there the tree arrives root-owned and the
+          # unit's ExecStartPre (fix_perms.conf) hands /var/solr to solr
+          # before every start.
+          owner = @host.incus? ? '' : ' --uid 999 --gid 999'
+          @host.exec!("#{@host.lxc_bin} file push #{config_path.shellescape}/ #{@lxc.name}/var/ -p -r#{owner} && rm -rf #{config_path.shellescape}", "Failed to upload SOLR Config to container")
 
           render_to_guest "/cloud_model/guest/etc/systemd/system/solr.service", "/etc/systemd/system/solr.service", 0755, guest: @guest, model: @model
         end
