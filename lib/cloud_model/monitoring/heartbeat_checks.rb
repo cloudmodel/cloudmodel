@@ -11,7 +11,9 @@ module CloudModel
 
       def self.check
         now = Time.now
-        CloudModel::MonitoringHeartbeat.peers(now: now).each do |heartbeat|
+        peers = CloudModel::MonitoringHeartbeat.peers(now: now).to_a
+        resolve_forgotten peers, now
+        peers.each do |heartbeat|
           key = "monitoring_stale_#{heartbeat.host_name}"
           issue = CloudModel::ItemIssue.find_or_initialize_by key: key, resolved_at: nil, subject: nil
 
@@ -34,6 +36,19 @@ module CloudModel
           end
         end
         true
+      end
+
+      # A host silent for longer than the peers window is no longer watched
+      # (a monitoring guest redeployed under a new container name leaves its
+      # old heartbeat behind) — its stalled issue would stay open for ever,
+      # since nothing checks it any more. Closed here, with the watching.
+      def self.resolve_forgotten peers, now
+        watched = peers.map { |heartbeat| "monitoring_stale_#{heartbeat.host_name}" }
+        CloudModel::ItemIssue.where(key: /\Amonitoring_stale_/, resolved_at: nil, subject: nil).each do |issue|
+          next if watched.include? issue.key
+          issue.resolved_at = now
+          issue.save
+        end
       end
     end
   end

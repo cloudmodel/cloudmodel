@@ -194,19 +194,25 @@ module CloudModel
 
         begin
           res = monitoring_http_get "http://#{guest.private_address}:#{jicofo_stats_port}/stats"
+          unless res.code == '200'
+            return { key: :no_jicofo_stats,
+                     error: "#{res.code}: Jicofo /stats unavailable", severity: :warning }
+          end
+          body = res.body
         rescue Exception => e
-          return { key: :not_reachable,
-                   error: "Jicofo REST unreachable on :#{jicofo_stats_port}: #{e.class}\n\n#{e}",
-                   severity: :critical }
-        end
-
-        unless res.code == '200'
-          return { key: :no_jicofo_stats,
-                   error: "#{res.code}: Jicofo /stats unavailable", severity: :warning }
+          # Jicofo's REST interface listens on loopback unless configured
+          # otherwise (the packages' default) — then it is asked from inside
+          # the guest before the stack is called unreachable.
+          body = jicofo_stats_from_guest
+          unless body
+            return { key: :not_reachable,
+                     error: "Jicofo REST unreachable on :#{jicofo_stats_port}: #{e.class}\n\n#{e}",
+                     severity: :critical }
+          end
         end
 
         begin
-          stats = JSON.parse res.body
+          stats = JSON.parse body
         rescue Exception => e
           return { key: :parse_result, error: "#{e.class}\n\n#{e}", severity: :warning }
         end
@@ -228,6 +234,15 @@ module CloudModel
       end
 
       private
+
+      # @return [String, nil] Jicofo's /stats as fetched on the guest's
+      #   loopback, nil when that fails too
+      def jicofo_stats_from_guest
+        success, output = guest.exec "curl -s -f -m 5 http://127.0.0.1:#{jicofo_stats_port.to_i}/stats"
+        success && output.present? ? output : nil
+      rescue Exception
+        nil
+      end
 
       def custom_theme_json_must_be_an_object
         return if custom_theme_json.blank? || custom_theme

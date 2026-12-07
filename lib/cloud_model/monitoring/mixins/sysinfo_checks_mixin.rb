@@ -148,7 +148,9 @@ module CloudModel
         # Unit names to suppress in the failed-units check (known-benign/expected
         # failures). Extend per environment. Kept as an explicit knob so ops can
         # silence a specific noisy unit without disabling the whole check.
-        SYSTEMD_IGNORE = %w().freeze
+        # sys-kernel-config.mount: configfs cannot be mounted in an
+        # unprivileged container, the unit fails on every boot there.
+        SYSTEMD_IGNORE = %w(sys-kernel-config.mount).freeze
 
         def check_systemd_units
           if sys_info = data[:system] and units = sys_info['systemd']

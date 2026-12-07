@@ -22,6 +22,16 @@ describe CloudModel::Monitoring::HeartbeatChecks do
     expect(issue.reload.resolved_at).not_to be_nil
   end
 
+  it 'should close the stalled issue of a host that dropped out of the watch window' do
+    peer = CloudModel::MonitoringHeartbeat.create! host_name: 'adm-old', started_at: 5.hours.ago, finished_at: 5.hours.ago, duration: 500
+    expect { CloudModel::Monitoring::HeartbeatChecks.check }.to output(/adm-old has not completed/).to_stdout
+    issue = CloudModel::ItemIssue.open.find_by key: 'monitoring_stale_adm-old'
+
+    peer.set updated_at: 8.days.ago
+    CloudModel::Monitoring::HeartbeatChecks.check
+    expect(issue.reload.resolved_at).not_to be_nil
+  end
+
   it 'should flag a host that never completed a cycle' do
     CloudModel::MonitoringHeartbeat.create! host_name: 'adm-b', started_at: 4.hours.ago
 

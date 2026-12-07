@@ -406,6 +406,15 @@ describe CloudModel::CheckMkParser do
       expect(result['diskstats']['sda1']['reads']).to eq '10'
     end
 
+    it 'should take the unit name behind the bullet systemctl puts in front of a failed unit' do
+      input = "<<<systemd>>>\n\xE2\x97\x8F user@1001.service loaded failed failed User Manager for UID 1001\n".b
+      result = CloudModel::CheckMkParser.parse(input)
+      expect(result['systemd'].keys).to eq ['user@1001.service']
+      expect(result['systemd']['user@1001.service']['active']).to eq 'failed'
+      expect(result['systemd']['user@1001.service']['sub']).to eq 'failed'
+      expect(result['systemd']['user@1001.service']['description']).to eq 'User Manager for UID 1001'
+    end
+
     it 'should parse systemd section' do
       input = "<<<systemd>>>\nssh.service loaded active running OpenSSH server daemon\n"
       result = CloudModel::CheckMkParser.parse input

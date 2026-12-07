@@ -328,7 +328,13 @@ module CloudModel
                 end
               end
             when 'systemd'
-              parts = line.strip.split(' ')
+              # systemctl marks a unit that is failed or not found with a
+              # bullet in front of its name ("● user@1001.service loaded
+              # failed failed …"). Taken as the name it shifted every column,
+              # hid which unit had failed and, being a non-ASCII byte string,
+              # broke saving the issue.
+              parts = line.dup.force_encoding(Encoding::UTF_8).scrub.strip.split(' ')
+              parts.shift unless parts.first.to_s.match?(/\A[\w@.:\\-]/)
               hash[context] ||= {}
               unit = parts.shift
               hash[context][unit] ||= {}

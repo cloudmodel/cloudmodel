@@ -140,7 +140,17 @@ describe CloudModel::Services::Jitsi do
     it 'returns a critical not_reachable error when Jicofo is down' do
       allow(subject).to receive(:monitoring_tcp_open?).and_return false
       allow(subject).to receive(:monitoring_http_get).and_raise Errno::ECONNREFUSED
+      allow(guest).to receive(:exec).and_return [false, '']
       expect(subject.service_status[:key]).to eq :not_reachable
+    end
+
+    it 'reads the stats inside the guest when Jicofo only listens on loopback' do
+      allow(subject).to receive(:monitoring_tcp_open?).and_return true
+      allow(subject).to receive(:monitoring_http_get).and_raise Errno::ECONNREFUSED
+      expect(guest).to receive(:exec).with('curl -s -f -m 5 http://127.0.0.1:8888/stats').and_return [true, stats_body]
+      status = subject.service_status
+      expect(status['operational_bridges']).to eq 1
+      expect(status['conferences']).to eq 2
     end
 
     it 'warns when the Jicofo stats endpoint returns non-200' do
