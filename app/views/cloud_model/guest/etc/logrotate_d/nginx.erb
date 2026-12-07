@@ -3,6 +3,10 @@
 # directory unless told which user to rotate as, and the distribution's file
 # (create … www-data adm, invoke-rc.d rotate) never matched this setup — the
 # logs simply grew. Rotation reopens the logs through nginx itself (USR1).
+# Passenger's agents hold the error log open on their own and write the
+# apps' stdout and stderr there; USR1 does not reach them, so they kept
+# writing into the rotated file and, once it was compressed, into nothing.
+# They are told separately.
 /var/log/nginx/*.log {
 	su www www
 	daily
@@ -15,5 +19,8 @@
 	sharedscripts
 	postrotate
 		[ -s /run/nginx.pid ] && kill -USR1 "$(cat /run/nginx.pid)" >/dev/null 2>&1 || true
+<% if model.passenger_supported -%>
+		/usr/bin/passenger-config reopen-logs --ignore-passenger-not-running >/dev/null 2>&1 || true
+<% end -%>
 	endscript
 }
