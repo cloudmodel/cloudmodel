@@ -466,6 +466,10 @@ module CloudModel
               comment_sub_step "Write certbot systemd"
               mkdir_p overlay_path
               render_to_remote "/cloud_model/guest/etc/systemd/system/nginx.service.d/certbot_init.conf", "#{overlay_path}/certbot_init.conf", guest: @guest, model: @model
+              # Asks for the certificate again each night while there is none
+              # (see the script) — run by certbot-renew.service.
+              mkdir_p "#{@guest.deploy_path}/usr/local/sbin"
+              render_to_remote "/cloud_model/guest/usr/local/sbin/certbot-ensure", "#{@guest.deploy_path}/usr/local/sbin/certbot-ensure", 0755, guest: @guest, model: @model
               render_to_remote "/cloud_model/guest/etc/systemd/system/certbot-renew.service", "#{@guest.deploy_path}/etc/systemd/system/certbot-renew.service"
               render_to_remote "/cloud_model/guest/etc/systemd/system/certbot-renew.timer", "#{@guest.deploy_path}/etc/systemd/system/certbot-renew.timer"
               chroot! @guest.deploy_path, "ln -s /etc/systemd/system/certbot-renew.timer /etc/systemd/system/timers.target.wants/certbot-renew.timer", "Failed to enable certbot renew timer"

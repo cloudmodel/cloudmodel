@@ -1,0 +1,25 @@
+#!/bin/sh
+# Rendered by cloudmodel. Run by certbot-renew.service before the renewal.
+#
+# The certificate is first asked for when nginx starts (certbot_init.conf).
+# That fails while the name does not point at this guest yet — a guest
+# prepared ahead of its DNS switch — and `certbot renew` never asks again:
+# it only renews what exists. Until there is a certificate this asks for it
+# every night, and keeps the self-signed bootstrap certificate nginx starts
+# with from running out in the meantime.
+<%- hostname = guest.external_hostname.to_s -%>
+HOST=<%= hostname.shellescape %>
+[ -e "/etc/letsencrypt/live/$HOST/fullchain.pem" ] && exit 0
+
+CRT="/etc/nginx/ssl/$HOST.crt"
+KEY="/etc/nginx/ssl/$HOST.key"
+if [ -e "$CRT" ] && ! openssl x509 -checkend 864000 -noout -in "$CRT" >/dev/null 2>&1; then
+  if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+       -subj "/CN=$HOST" -keyout "$KEY.new" -out "$CRT.new" >/dev/null 2>&1; then
+    chmod 600 "$KEY.new"
+    mv "$KEY.new" "$KEY" && mv "$CRT.new" "$CRT" && systemctl reload nginx
+  fi
+fi
+
+/usr/bin/certbot --nginx --agree-tos --email <%= CloudModel.config.admin_email.to_s.shellescape %> --domains <%= (([hostname] + guest.external_alt_names) * ',').shellescape %> -n || true
+exit 0

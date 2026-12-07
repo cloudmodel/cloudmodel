@@ -2,4 +2,7 @@
 Description=Renew certbot certificates
 
 [Service]
+Type=oneshot
+# No certificate yet (the request at nginx's start failed): ask again.
+ExecStart=-/usr/local/sbin/certbot-ensure
 ExecStart=/usr/bin/certbot --nginx renew
