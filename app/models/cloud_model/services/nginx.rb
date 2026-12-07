@@ -69,6 +69,29 @@ module CloudModel
       field :hubspot_forms_supported, type: Mongoid::Boolean, default: false
       field :pingdom_supported, type: Mongoid::Boolean, default: false
 
+      # Visitor statistics from the access log ({CloudModel::AccessStatistic}),
+      # collected by the monitoring. Off by default: what a site's operator
+      # may count is his decision, and reading the log costs a transfer.
+      field :access_statistics, type: Mongoid::Boolean, default: false
+      # The site's own host names (their referers are no source); empty means
+      # the guest's external host name and its alternative names
+      field :access_statistics_hosts, type: Array, default: []
+      # Addresses left out of the statistics (the operator's own)
+      field :access_statistics_ignored_addresses, type: Array, default: []
+      # Paths (with everything below them) and query parameters nobody with a
+      # use for the site asks for, e.g. the login of software it does not run.
+      # Their clients are counted apart, see {CloudModel::AccessLog::Analysis}.
+      field :access_trap_paths, type: Array, default: []
+      field :access_trap_params, type: Array, default: []
+      field :access_statistics_collected_at, type: Time
+      # The lists come from forms as comma or space separated text
+      %i(access_statistics_hosts access_statistics_ignored_addresses access_trap_paths access_trap_params).each do |name|
+        define_method "#{name}=" do |value|
+          value = value.split(/[\s,]+/) if value.is_a? String
+          super Array(value).map { |item| item.to_s.strip }.reject(&:empty?).uniq
+        end
+      end
+
       # Support reverse proxy
       field :reverse_proxy_supported, type: Mongoid::Boolean, default: false
       field :reverse_proxy_for, type: String, default: nil
@@ -392,6 +415,75 @@ module CloudModel
         end
 
         data
+      end
+
+      ACCESS_LOG_PATH = '/var/log/nginx/access.log'
+      # Lines read per collection at most; bounds the transfer on busy servers
+      ACCESS_LOG_MAX_LINES = 1_000_000
+      # The running day is counted again after this time
+      ACCESS_STATISTICS_INTERVAL = 1.hour
+
+      def access_statistics_due? now: Time.now
+        access_statistics? && (access_statistics_collected_at.nil? || access_statistics_collected_at <= now - ACCESS_STATISTICS_INTERVAL)
+      end
+
+      # Host names whose referers are the site itself
+      def access_site_hosts
+        hosts = access_statistics_hosts.presence || [guest.external_hostname, *guest.external_alt_names]
+        hosts.map(&:to_s).reject(&:blank?)
+      end
+
+      # Read the access log from the guest and store one {CloudModel::AccessStatistic}
+      # per day in it, and the day's trap clients as {CloudModel::AccessProbe}.
+      # Normally the running log and the one before (yesterday, complete since
+      # the rotation at midnight); all rotated logs the first time or with
+      # `full`. The lines are read quietly: they hold addresses and must not
+      # show up in a live console.
+      #
+      # @param full [Boolean] read all rotated logs
+      # @return [Array<Date>, nil] the days stored; nil when the log could not be read
+      def collect_access_statistics! full: false, now: Time.now.utc
+        files = full || access_statistics_collected_at.nil? ? "#{ACCESS_LOG_PATH}*" : "#{ACCESS_LOG_PATH}.1 #{ACCESS_LOG_PATH}"
+        command = "zcat -f #{files} 2>/dev/null | tail -n #{ACCESS_LOG_MAX_LINES}"
+        success, out = guest.host.exec "#{guest.host.lxc_path} exec #{guest.current_lxd_container.name.shellescape} -- sh -c #{command.shellescape}", quiet: true
+        return nil unless success
+
+        geo = access_country_database
+        days = CloudModel::AccessLog.parse(out.to_s.each_line).group_by { |request| request['at'].to_date }
+        stored = days.sort.filter_map do |date, requests|
+          analysis = CloudModel::AccessLog::Analysis.new requests, site_hosts: access_site_hosts, geo: geo,
+            ignored_addresses: access_statistics_ignored_addresses, trap_paths: access_trap_paths, trap_params: access_trap_params
+          next unless CloudModel::AccessStatistic.store! self, date, analysis.to_h, complete: date < now.to_date, at: now
+
+          CloudModel::AccessProbe.store! self, date, analysis.trap_clients
+          date
+        end
+        set access_statistics_collected_at: now
+        stored
+      end
+
+      # The country files of this machine, else those of the guest (Debian's
+      # geoip-database), read once per process and day; nil without any.
+      def access_country_database
+        CloudModel::AccessLog::CountryDatabase.local || self.class.guest_country_database(guest)
+      end
+
+      def self.guest_country_database guest, now: Time.now
+        @guest_country_databases ||= {}
+        cached = @guest_country_databases[guest.id]
+        return cached[:database] if cached && cached[:at] > now - 1.day
+
+        files = %w(GeoIP.dat GeoIPv6.dat).map do |name|
+          success, out = guest.host.exec "#{guest.host.lxc_path} exec #{guest.current_lxd_container.name.shellescape} -- base64 #{File.join(CloudModel::AccessLog::CountryDatabase::PATH, name).shellescape}", quiet: true
+          success && out.present? ? out.unpack1('m') : nil
+        end
+        database = begin
+          files.first && CloudModel::AccessLog::CountryDatabase.new(*files)
+        rescue ArgumentError
+          nil
+        end
+        @guest_country_databases[guest.id] = {database: database, at: now}
+        database
       end
 
       # Path of the request-timing access log written by the timing log_format

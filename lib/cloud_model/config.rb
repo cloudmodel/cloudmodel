@@ -77,6 +77,7 @@ module CloudModel
 
     attr_writer :backup_hosts, :monitoring_notifiers
     attr_writer :monitoring_sample_retention
+    attr_writer :access_probe_retention
     # Prefix for the ZFS backup snapshots (`<dataset>@<prefix><timestamp>`).
     # The pruner and incremental-base lookup key on it, so an app that already
     # has snapshots under a different prefix must set it to that value.
@@ -356,6 +357,14 @@ module CloudModel
         hour: 90.days,
         day: 3.years
       }
+    end
+
+    # How long {CloudModel::AccessProbe} records — the addresses of clients
+    # that ran into a web server's traps — are kept after their day. The
+    # default is the time the access logs themselves stay on a guest.
+    # @return [ActiveSupport::Duration]
+    def access_probe_retention
+      @access_probe_retention || 14.days
     end
   end
 end

@@ -5,10 +5,36 @@ require 'spec_helper'
 describe CloudModel::Monitoring::Services::NginxChecks do
   let(:host) { double CloudModel::Host, name: 'testhost' }
   let(:guest) { double CloudModel::Guest, host: host }
-  let(:service) { double CloudModel::Services::Nginx, guest: guest }
+  let(:service) { double CloudModel::Services::Nginx, guest: guest, access_statistics_due?: false }
   subject { CloudModel::Monitoring::Services::NginxChecks.new service, skip_header: true }
 
   it { expect(subject).to be_a CloudModel::Monitoring::Services::BaseChecks }
+
+  describe 'collect_access_statistics' do
+    before { allow(subject).to receive(:puts) }
+
+    it 'should leave the log alone while no count is due' do
+      expect(service).not_to receive(:collect_access_statistics!)
+      subject.collect_access_statistics
+    end
+
+    it 'should count when due and say how many days it stored' do
+      allow(service).to receive(:access_statistics_due?).and_return true
+      expect(service).to receive(:collect_access_statistics!).and_return [Date.new(2026, 12, 7)]
+
+      subject.collect_access_statistics
+
+      expect(subject).to have_received(:puts).with(/access statistics: 1 day\(s\) stored/)
+    end
+
+    it 'should not fail the check when counting fails' do
+      allow(service).to receive(:access_statistics_due?).and_return true
+      allow(service).to receive(:collect_access_statistics!).and_raise 'ssh gone'
+
+      expect { subject.collect_access_statistics }.not_to raise_error
+      expect(subject).to have_received(:puts).with(/Failed to collect access statistics: RuntimeError: ssh gone/)
+    end
+  end
 
   describe 'check' do
     it 'should check for nginx specific errors' do

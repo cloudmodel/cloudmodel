@@ -582,6 +582,27 @@ namespace :cloudmodel do
       abort "#{failures} guest(s) failed" if failures > 0
     end
 
+    desc "Count the visitors of the nginx services with access statistics switched on, from their access logs (the monitoring does this hourly). FULL=1 reads all rotated logs, GUEST_ID=<id> a single guest."
+    task :collect_access_statistics => [:environment] do
+      guests = ENV['GUEST_ID'].present? ? [CloudModel::Guest.find(ENV['GUEST_ID'])] : CloudModel::Guest.all.select { |g| g.up_state == :started }
+      services = guests.flat_map { |g| g.services.select { |s| s.is_a?(CloudModel::Services::Nginx) && s.access_statistics? } }
+      abort "No running guest has an nginx service with access statistics in the #{Rails.env} database." if services.empty?
+
+      failures = 0
+      services.each do |service|
+        print "#{service.guest.name} @ #{service.guest.host.name}: "
+        begin
+          days = service.collect_access_statistics! full: ENV['FULL'].present?
+          failures += 1 unless days
+          puts days ? "#{days.size} day(s) stored (#{days.first}..#{days.last})" : "\e[31maccess log not readable\e[39m"
+        rescue => e
+          failures += 1
+          puts "\e[31mFAILED\e[39m (#{e.class}: #{e.message[0, 120]})"
+        end
+      end
+      exit 1 if failures > 0
+    end
+
     desc "Put cloudmodel's logrotate rules for nginx into running guests with an nginx service (the distribution's file never rotated the logs). Set GUEST_ID=<id> to target a single guest."
     task :deploy_nginx_logrotate => [:environment] do
       guests = ENV['GUEST_ID'].present? ? [CloudModel::Guest.find(ENV['GUEST_ID'])] : CloudModel::Guest.all.select { |g| g.up_state == :started }

@@ -667,6 +667,11 @@ en:
         google_analytics_supported: Support Google Analytics?
         hubspot_forms_supported: Support HubSpot Forms?
         pingdom_supported: Support Pingdom?
+        access_statistics: Count visitors from the access log?
+        access_statistics_hosts: Own host names (their referers are no source)
+        access_statistics_ignored_addresses: Addresses left out
+        access_trap_paths: Trap paths
+        access_trap_params: Trap query parameters
 
         web_locations: Application Locations
 

@@ -3,6 +3,8 @@ module CloudModel
     module Services
       class NginxChecks < CloudModel::Monitoring::Services::BaseChecks
         def check
+          collect_access_statistics
+
           do_check_for_errors_on data, {
             not_reachable: 'service reachable',
             no_nginx_status: 'status available',
@@ -21,6 +23,18 @@ module CloudModel
               warning: Time.now + 1.month
             }
           end
+        end
+
+        # The visitor statistics ride on the monitoring cycle: counted again
+        # once the last count is old enough. A failure is a line in the
+        # monitoring output, never a failed check.
+        def collect_access_statistics
+          return unless @subject.access_statistics_due?
+
+          days = @subject.collect_access_statistics!
+          puts "#{line_prefix}  access statistics: #{days ? "#{days.size} day(s) stored" : 'access log not readable'}"
+        rescue => e
+          puts "#{line_prefix}  \e[33m! Failed to collect access statistics: #{e.class}: #{e.message}\e[39m"
         end
 
         def sample_metrics
