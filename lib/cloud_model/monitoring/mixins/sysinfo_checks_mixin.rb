@@ -148,9 +148,16 @@ module CloudModel
         # Unit names to suppress in the failed-units check (known-benign/expected
         # failures). Extend per environment. Kept as an explicit knob so ops can
         # silence a specific noisy unit without disabling the whole check.
-        # sys-kernel-config.mount: configfs cannot be mounted in an
-        # unprivileged container, the unit fails on every boot there.
-        SYSTEMD_IGNORE = %w(sys-kernel-config.mount).freeze
+        # What an unprivileged container cannot do fails on every boot there
+        # and says nothing about the guest: mounting configfs
+        # (sys-kernel-config.mount), registering binary formats
+        # (systemd-binfmt.service), looking for LVM snapshots
+        # (e2scrub_reap.service).
+        SYSTEMD_IGNORE = %w(sys-kernel-config.mount systemd-binfmt.service e2scrub_reap.service).freeze
+        # Instances of the agent's socket unit, one per connection
+        # (check_mk@<n>-<peer>.service): a connection the peer dropped leaves
+        # a failed instance behind until the next reset.
+        SYSTEMD_IGNORE_PATTERNS = [/\Acheck_mk@.+\.service\z/].freeze
 
         def check_systemd_units
           if sys_info = data[:system] and units = sys_info['systemd']
@@ -159,7 +166,8 @@ module CloudModel
                 # transient/session scopes and device/slice units produce noisy
                 # non-actionable "failed" states; alert on real units only.
                 name !~ /\.(scope|device|slice)\z/ and
-                not SYSTEMD_IGNORE.include?(name)
+                not SYSTEMD_IGNORE.include?(name) and
+                SYSTEMD_IGNORE_PATTERNS.none? { |pattern| name.match? pattern }
             end.keys
 
             do_check :systemd_failed, 'Failed systemd units', {

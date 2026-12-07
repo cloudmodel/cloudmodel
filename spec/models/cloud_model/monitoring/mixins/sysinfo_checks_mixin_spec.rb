@@ -306,6 +306,20 @@ describe CloudModel::Monitoring::Mixins::SysinfoChecksMixin do
 
       subject.check_systemd_units
     end
+
+    it 'should leave out what fails in every unprivileged container, and dropped agent connections' do
+      failed = {'active' => 'failed', 'sub' => 'failed'}
+      allow(subject).to receive(:data).and_return({system: {'systemd' => {
+        'sys-kernel-config.mount' => failed,
+        'systemd-binfmt.service' => failed,
+        'e2scrub_reap.service' => failed,
+        'check_mk@82019-10.0.0.6:6556-10.0.0.21:47842.service' => failed,
+        'broken.service' => failed
+      }}})
+      expect(subject).to receive(:do_check).with(:systemd_failed, anything, {warning: true}, hash_including(message: 'broken.service', value: '1'))
+
+      subject.check_systemd_units
+    end
   end
 
   describe 'check_readonly_fs' do
