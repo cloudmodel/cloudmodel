@@ -190,7 +190,7 @@ module CloudModel
         status = {}
 
         status['videobridge_up'] =
-          monitoring_tcp_open?(guest.private_address, videobridge_port) ? 1 : 0
+          monitoring_tcp_open?(guest.private_address, videobridge_port) || videobridge_active_in_guest? ? 1 : 0
 
         begin
           res = monitoring_http_get "http://#{guest.private_address}:#{jicofo_stats_port}/stats"
@@ -234,6 +234,16 @@ module CloudModel
       end
 
       private
+
+      # The packaged videobridge binds its HTTP interface to loopback, so a
+      # probe from outside finds no port although the bridge runs — then the
+      # unit's state in the guest is the liveness signal.
+      def videobridge_active_in_guest?
+        success, output = guest.exec 'systemctl is-active jitsi-videobridge2'
+        !!success && output.to_s.strip == 'active'
+      rescue Exception
+        false
+      end
 
       # @return [String, nil] Jicofo's /stats as fetched on the guest's
       #   loopback, nil when that fails too

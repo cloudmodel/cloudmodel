@@ -137,6 +137,20 @@ describe CloudModel::Services::Jitsi do
       expect(status['version']).to eq '1.0.1066'
     end
 
+    it 'takes the unit running in the guest for the videobridge when its port only listens on loopback' do
+      allow(subject).to receive(:monitoring_tcp_open?).and_return false
+      allow(subject).to receive(:monitoring_http_get).and_return(double code: '200', body: stats_body)
+      expect(guest).to receive(:exec).with('systemctl is-active jitsi-videobridge2').and_return [true, "active\n"]
+      expect(subject.service_status['videobridge_up']).to eq 1
+    end
+
+    it 'reports the videobridge down when neither the port answers nor the unit runs' do
+      allow(subject).to receive(:monitoring_tcp_open?).and_return false
+      allow(subject).to receive(:monitoring_http_get).and_return(double code: '200', body: stats_body)
+      allow(guest).to receive(:exec).with('systemctl is-active jitsi-videobridge2').and_return [false, "inactive\n"]
+      expect(subject.service_status['videobridge_up']).to eq 0
+    end
+
     it 'returns a critical not_reachable error when Jicofo is down' do
       allow(subject).to receive(:monitoring_tcp_open?).and_return false
       allow(subject).to receive(:monitoring_http_get).and_raise Errno::ECONNREFUSED

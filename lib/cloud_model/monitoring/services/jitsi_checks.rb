@@ -23,7 +23,7 @@ module CloudModel
           # process is likely down (Jicofo may still list a stale bridge).
           do_check :jitsi_videobridge_down, 'videobridge responding', {
             warning: data['videobridge_up'] != 1
-          }, message: "Videobridge HTTP port #{@subject.videobridge_port} not responding",
+          }, message: "Videobridge neither answers on port #{@subject.videobridge_port} nor runs as a unit in the guest",
              value: data['videobridge_up'] == 1 ? 'up' : 'down'
         end
       end
