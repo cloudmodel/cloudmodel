@@ -29,6 +29,10 @@ host_kills=$((kills - in_containers))
 echo "oom $host_kills"
 echo "oom_by_container 1"
 printf '%s\n' "$containers" | awk 'NF==2{gsub(/\./, "_", $2); print "oom@"$2" "$1}'
-echo "mce $(printf '%s\n' "$log" | grep -icE 'machine check|mce:|hardware error')"
+# The kernel announces its machine-check setup at every boot with the same
+# prefix ("mce: CPU0: Thermal monitoring enabled (TM1)", "mce: CPU supports 23
+# MCE banks", "MCE: In-kernel MCE decoding enabled.") — no errors, so a host
+# does not show hardware errors from its reboot on.
+echo "mce $(printf '%s\n' "$log" | grep -iE 'machine check|mce:|hardware error' | grep -ivcE 'thermal monitoring enabled|mce banks|mce decoding enabled')"
 echo "io_error $(printf '%s\n' "$log" | grep -icE 'i/o error|blk_update_request.*error')"
 echo "fs_error $(printf '%s\n' "$log" | grep -icE 'ext4-fs error|xfs.*(error|corrupt)|btrfs.*(error|corrupt)|remounting filesystem read-only')"
