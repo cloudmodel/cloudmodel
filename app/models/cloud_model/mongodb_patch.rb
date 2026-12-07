@@ -59,7 +59,10 @@ module CloudModel
     # Refreshes the package list of the server's repository alone (the
     # nightly apt-daily run refreshes the rest), then reports what is
     # installed, what apt would install and which packages of the family are
-    # there.
+    # installed. dpkg-query also lists packages it merely knows about (state
+    # "un": named in a Conflicts/Replaces of an installed one, such as
+    # mongodb-org-unstable-tools) — asking apt to upgrade one of those fails
+    # the whole call with "has no installation candidate".
     # @param service [CloudModel::Services::Mongodb]
     # @return [String] shell script
     def self.inventory_script service
@@ -71,7 +74,7 @@ module CloudModel
         fi
         echo "installed=$(dpkg-query -W -f='${Version}' #{dist[:server]} 2>/dev/null)"
         echo "candidate=$(apt-cache policy #{dist[:server]} 2>/dev/null | awk '/Candidate:/ { print $2 }')"
-        echo "packages=$(dpkg-query -W -f='${Package} ' '#{dist[:family]}' 2>/dev/null)"
+        echo "packages=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' '#{dist[:family]}' 2>/dev/null | awk '$1 == "ii" { printf "%s ", $2 }')"
       SH
     end
 
@@ -396,6 +399,11 @@ module CloudModel
         return
       end
 
+      # Backup and health let the set through: what an earlier night
+      # recorded as blocking it no longer holds, whatever happens to the
+      # members below (their failures are issues of their guests).
+      resolve_set_issue set unless dry_run
+
       order = ordered(todo, status)
       if dry_run
         output.puts "  would patch #{order.map { |s| "#{label s} (#{role_of s, status})" }.join(', ')}, one after the other, the primary after a step-down"
@@ -403,9 +411,11 @@ module CloudModel
       end
 
       failed = false
+      blocked = false
       order.each do |service|
         status = set_status set
         if (reason = blocked_reason(set, status, leaving: service))
+          blocked = true
           counts[:skipped] += 1
           output.puts "  #{label service}: \e[33mskipped\e[39m: #{reason}"
           open_set_issue set, "#{reason} — #{service.guest.name} was not patched."
@@ -427,7 +437,7 @@ module CloudModel
           break
         end
       end
-      resolve_set_issue set unless failed
+      resolve_set_issue set unless failed || blocked
     end
 
     # A service without a replica set in the admin's data may still be a

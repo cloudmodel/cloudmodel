@@ -60,6 +60,14 @@ describe CloudModel::MongodbPatch do
     end
   end
 
+  describe '.inventory_script' do
+    it 'lists only the installed packages of the family, not those dpkg merely knows by name' do
+      script = described_class.inventory_script double(CloudModel::Services::Mongodb, percona?: false)
+      expect(script).to include %q(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'mongodb-org*')
+      expect(script).to include %q(awk '$1 == "ii" { printf "%s ", $2 }')
+    end
+  end
+
   describe '#inventory' do
     it 'parses the guest report and asks the running mongod for its version' do
       expect(primary.guest).to receive(:exec).with(/mongodb-org-server/).and_return [true, inventory_output(installed: '7.0.28', candidate: '7.0.48')]
