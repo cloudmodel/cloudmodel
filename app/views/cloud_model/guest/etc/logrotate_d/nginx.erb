@@ -6,7 +6,10 @@
 # Passenger's agents hold the error log open on their own and write the
 # apps' stdout and stderr there; USR1 does not reach them, so they kept
 # writing into the rotated file and, once it was compressed, into nothing.
-# They are told separately.
+# They are told separately, and from outside this unit: logrotate.service
+# runs with PrivateTmp, Passenger registers its instance under /tmp, so
+# passenger-config called from here finds no instance and says nothing.
+# systemd-run starts it as a unit of its own that sees the real /tmp.
 /var/log/nginx/*.log {
 	su www www
 	daily
@@ -20,7 +23,7 @@
 	postrotate
 		[ -s /run/nginx.pid ] && kill -USR1 "$(cat /run/nginx.pid)" >/dev/null 2>&1 || true
 <% if model.passenger_supported -%>
-		/usr/bin/passenger-config reopen-logs --ignore-passenger-not-running >/dev/null 2>&1 || true
+		/usr/bin/systemd-run --quiet --collect --no-block /usr/bin/passenger-config reopen-logs --ignore-passenger-not-running >/dev/null 2>&1 || true
 <% end -%>
 	endscript
 }
