@@ -29,6 +29,7 @@ describe CloudModel::Services::Forgejo do
 
   it { expect(subject).to have_field(:forgejo_version).of_type(String) }
   it { expect(subject).to have_field(:external_login_only).of_type(Mongoid::Boolean).with_default_value_of false }
+  it { expect(subject).to have_field(:require_signin_view).of_type(Mongoid::Boolean).with_default_value_of true }
   it { expect(subject).to have_field(:oidc_scopes).of_type(String).with_default_value_of 'openid profile email groups' }
   it { expect(subject).to have_field(:oidc_group_claim).of_type(String).with_default_value_of 'groups' }
   it { expect(subject).to have_field(:oidc_admin_group).of_type(String) }

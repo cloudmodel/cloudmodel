@@ -85,6 +85,13 @@ module CloudModel
       #     with the CLI). Only honoured when {#oidc?} is true.
       field :external_login_only, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] require_signin_view
+      #   @return [Boolean] nothing is shown without signing in: pages and
+      #     API calls of anonymous visitors are refused, which also closes the
+      #     user search of the API and anonymous clones over HTTP. Switch off
+      #     only for an instance that is meant to host public repositories.
+      field :require_signin_view, type: Mongoid::Boolean, default: true
+
       # @!attribute [rw] enable_openid_signin
       #   @return [Boolean] allow signing in via legacy OpenID 2.0 providers
       field :enable_openid_signin, type: Mongoid::Boolean, default: false

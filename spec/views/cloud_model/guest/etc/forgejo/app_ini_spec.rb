@@ -59,4 +59,20 @@ RSpec.describe 'cloud_model/guest/etc/forgejo/app.ini', type: :view do
       expect(section).not_to include('PROTOCOL')
     end
   end
+
+  describe 'service section' do
+    def service_section
+      render template: 'cloud_model/guest/etc/forgejo/app_ini', locals: { guest: guest, model: model }
+      rendered[/^\[service\]\n.*?(?=^\[)/m]
+    end
+
+    it 'requires signing in by default' do
+      expect(service_section).to include("REQUIRE_SIGNIN_VIEW = true\n")
+    end
+
+    it 'shows public content to anonymous visitors when switched off' do
+      model.require_signin_view = false
+      expect(service_section).to include("REQUIRE_SIGNIN_VIEW = false\n")
+    end
+  end
 end
