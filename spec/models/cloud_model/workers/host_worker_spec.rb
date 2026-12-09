@@ -66,11 +66,11 @@ describe CloudModel::Workers::HostWorker do
       subject.set_authorized_keys
     end
 
-    it 'should create the controller´s rsa key pair first when it does not exist yet' do
+    it 'should create the controller´s ed25519 key pair first when it does not exist yet' do
       expect_any_instance_of(CloudModel::SshKeyPair).to receive(:ensure!) do |pair|
         expect(pair.private_key_file).to eq '/data/keys/id_rsa'
-        expect(pair.type).to eq 'rsa'
-        expect(pair.bits).to eq 4096
+        expect(pair.type).to eq 'ed25519'
+        expect(pair.bits).to be_nil
         true
       end
 

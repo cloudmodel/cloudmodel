@@ -51,7 +51,7 @@ module CloudModel
       # The controller's own key pair for reaching hosts as root
       # (CloudModel.config.ssh_key_file); created when a deploy first needs it.
       def controller_ssh_key
-        CloudModel::SshKeyPair.new CloudModel.config.ssh_key_file, type: 'rsa', bits: 4096
+        CloudModel::SshKeyPair.new CloudModel.config.ssh_key_file, type: 'ed25519'
       end
 
       def set_authorized_keys options={}
