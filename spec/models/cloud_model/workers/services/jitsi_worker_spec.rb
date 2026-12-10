@@ -1,6 +1,7 @@
 # encoding: UTF-8
 
 require 'spec_helper'
+require 'tmpdir'
 
 describe CloudModel::Workers::Services::JitsiWorker do
   let(:host) {double CloudModel::Host}
@@ -206,6 +207,50 @@ describe CloudModel::Workers::Services::JitsiWorker do
       allow(guest).to receive(:external_address).and_return(nil)
       subject.write_config
       expect(commands.join("\n")).not_to include 'static-mappings'
+    end
+
+    it "keeps the package's STUN server unless asked" do
+      subject.write_config
+      expect(commands.join("\n")).not_to include 'stun:'
+    end
+
+    context 'with the own STUN server' do
+      let(:model) { CloudModel::Services::Jitsi.new own_stun_server: true, stun_port: 3479 }
+
+      it "replaces the active p2p STUN entries of config.js with the guest's coturn and checks the result" do
+        subject.write_config
+        script = commands.find { |c| c.include? 'stun:' }
+        expect(plain script).to include "{ urls: 'stun:meet.example.com:3479' },"
+        expect(script).to match %r{^sed -i -E .* /etc/jitsi/meet/meet\.example\.com-config\.js$}
+        expect(script).to match %r{^grep -qF .* /etc/jitsi/meet/meet\.example\.com-config\.js$}
+      end
+
+      it 'rewrites a real config.js: the active entry changes, the commented example stays' do
+        subject.write_config
+        script = commands.find { |c| c.include? 'stun:' }
+        Dir.mktmpdir do |dir|
+          file = File.join dir, 'config.js'
+          File.write file, <<~JS
+            var config = {
+                p2p: {
+                    stunServers: [
+
+                        // { urls: 'stun:meet.example.com:3478' },
+                        { urls: 'stun:meet-jit-si-turnrelay.jitsi.net:443' },
+                    ],
+                },
+            };
+          JS
+          # GNU sed in the guest; BSD sed needs a suffix argument for -i
+          local = script.gsub('/etc/jitsi/meet/meet.example.com-config.js', file)
+          local = local.sub('sed -i -E', 'sed -i.bak -E') if RUBY_PLATFORM.include? 'darwin'
+          expect(system('sh', '-ec', local)).to be true
+          result = File.read file
+          expect(result).to include "            { urls: 'stun:meet.example.com:3479' },"
+          expect(result).to include "// { urls: 'stun:meet.example.com:3478' },"
+          expect(result).not_to include 'jitsi.net'
+        end
+      end
     end
   end
 

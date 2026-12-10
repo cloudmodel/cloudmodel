@@ -11,6 +11,7 @@ describe CloudModel::Services::Jitsi do
   it { expect(subject).to have_field(:turn_port).of_type(Integer).with_default_value_of 5349 }
 
   it { expect(subject).to have_field(:lobby_autostart).of_type(Mongoid::Boolean).with_default_value_of false }
+  it { expect(subject).to have_field(:own_stun_server).of_type(Mongoid::Boolean).with_default_value_of false }
   it { expect(subject).to have_field(:oidc_auto_discovery_url).of_type(String).with_default_value_of nil }
   it { expect(subject).to have_field(:oidc_client_id).of_type(String).with_default_value_of nil }
   it { expect(subject).to have_field(:oidc_client_secret).of_type(String).with_default_value_of nil }

@@ -95,6 +95,14 @@ module CloudModel
       #     moderators who can admit (a secure domain or OIDC login).
       field :lobby_autostart, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] own_stun_server
+      #   @return [Boolean] peer-to-peer connections (a room of two) learn their
+      #     public address from the guest's own coturn on {#stun_port} instead of
+      #     the Jitsi project's STUN server the package puts into config.js
+      #     (`p2p.stunServers`), which otherwise sees the address of every
+      #     participant of such a room
+      field :own_stun_server, type: Mongoid::Boolean, default: false
+
       # @!attribute [rw] oidc_auto_discovery_url
       #   @return [String, nil] OpenID Connect discovery document of the
       #     identity provider (`…/.well-known/openid-configuration`). Together

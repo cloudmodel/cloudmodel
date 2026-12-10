@@ -31,6 +31,7 @@ module CloudModel
           apply_oidc
           apply_lobby_autostart
           apply_nat_mapping
+          apply_own_stun_server
           apply_welcome_page
 
           comment_sub_step "Brand jitsi UI"
@@ -368,6 +369,26 @@ module CloudModel
           chroot! @guest.deploy_path,
             "prosodyctl register #{user} #{host} #{pass} </dev/null >/dev/null 2>&1 || true",
             "Failed to register jitsi admin user"
+        end
+
+        # The package's config.js sends peer-to-peer connections to the Jitsi
+        # project's STUN server, which then sees the address of both
+        # participants. The guest runs coturn anyway: every active entry of
+        # `p2p.stunServers` becomes the guest's own (the commented example
+        # lines stay). Fails when no entry was there to replace, so a changed
+        # package layout does not pass silently.
+        def apply_own_stun_server
+          return unless @model.own_stun_server?
+          host = @guest.external_hostname
+          return if host.blank?
+          config = "/etc/jitsi/meet/#{host}-config.js"
+          entry = "{ urls: 'stun:#{host}:#{@model.stun_port.to_i}' },"
+          program = "s|^([[:space:]]*)\\{ urls: 'stun:[^']*' \\},|\\1#{entry}|"
+          comment_sub_step "Point jitsi peer-to-peer connections at the guest's own STUN server"
+          chroot! @guest.deploy_path, <<~SH, "Failed to set the jitsi STUN server"
+            sed -i -E #{program.shellescape} #{config.shellescape}
+            grep -qF #{entry.shellescape} #{config.shellescape}
+          SH
         end
 
         # Redirect the welcome page to an external URL (config.js

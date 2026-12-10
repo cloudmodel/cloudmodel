@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Jitsi: own STUN server** (`own_stun_server`, off by default): the
+  package's `config.js` sends peer-to-peer connections (a room of two) to
+  the Jitsi project's STUN server, which then sees the address of both
+  participants. With the option on, the deploy points `p2p.stunServers` at
+  the guest's own coturn (`stun_port`) and fails if it finds no entry to
+  replace.
 - **Ollama service** (`:ollama`): the Ollama model server from the upstream
   release archive (checked against the release's `sha256sum.txt`; the GPU
   runtimes are left out of the template, a container gets no GPU), on
