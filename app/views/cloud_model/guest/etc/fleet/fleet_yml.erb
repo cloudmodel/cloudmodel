@@ -17,11 +17,7 @@ filesystem:
   result_log_file: /var/log/fleet/osquery_result
   enable_log_rotation: true
 vulnerabilities:
-  databases_path: <%== "#{CloudModel::Services::Fleet::DATA_DIR}/vulndb".to_json %>
+  databases_path: <%== CloudModel::Services::Fleet::VULNDB_DIR.to_json %>
 <% if model.cisa_known_exploits_url.present? -%>
   cisa_known_exploits_url: <%== model.cisa_known_exploits_url.to_json %>
-<% end -%>
-<% if model.cpe_translations? -%>
-  # Built in the guest: the service's own entries in front of the vendor's list.
-  cpe_translations_url: <%== model.cpe_translations_url.to_json %>
 <% end -%>

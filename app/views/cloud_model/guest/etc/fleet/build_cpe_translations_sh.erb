@@ -1,19 +1,26 @@
 #!/bin/bash
-# Rendered by cloudmodel, do not edit on the guest. Builds the translations
+# Rendered by cloudmodel, do not edit on the guest. Keeps the translations
 # file Fleet matches software to products of the vulnerability database with:
 # the entries of this service first (Fleet takes the first entry that matches
 # a piece of software), then the list Fleet's vendor publishes. Run at boot
-# before Fleet, daily by fleet_cpe_translations.timer and after the entries
-# changed.
+# before Fleet, every few minutes by fleet_cpe_translations.timer and after
+# the entries changed.
 #
-# The vendor's list is fetched on every run; when that fails, or what comes
-# back is not a list of translations, the last good copy is used. Without
-# any copy yet the file holds the service's own entries alone.
+# The result goes where Fleet keeps its own copy. Fleet downloads the
+# vendor's list over a copy only when that copy was not modified today and is
+# older than the vendor's latest release, so every run renews the file's
+# time; a copy Fleet did replace is put back by the next run.
+#
+# The vendor's list is fetched when the kept copy is older than six hours;
+# when that fails, or what comes back is not a list of translations, the
+# last good copy is used. Without any copy yet the file holds the service's
+# own entries alone.
 set -uo pipefail
 
 own=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE.shellescape %>
 dir=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_DIR.shellescape %>
 out=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_FILE.shellescape %>
+live=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_VULNDB_FILE.shellescape %>
 url=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_UPSTREAM_URL.shellescape %>
 upstream="$dir/upstream.json"
 
@@ -42,12 +49,14 @@ install -d -m 755 "$dir" || exit 1
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
-if curl -fsSL --retry 1 --connect-timeout 10 --max-time 30 -o "$tmp/upstream.json" "$url" && entries "$tmp/upstream.json" >/dev/null; then
-  install -m 644 "$tmp/upstream.json" "$upstream.new" && mv "$upstream.new" "$upstream"
-elif [ -s "$upstream" ]; then
-  echo "could not fetch the vendor's translations from $url, using the copy of $(date -u -r "$upstream" +%Y-%m-%dT%H:%MZ)" >&2
-else
-  echo "could not fetch the vendor's translations from $url and there is no earlier copy: the file holds the service's own entries alone" >&2
+if [ ! -s "$upstream" ] || [ -n "$(find "$upstream" -mmin +360 2>/dev/null)" ]; then
+  if curl -fsSL --retry 1 --connect-timeout 10 --max-time 30 -o "$tmp/upstream.json" "$url" && entries "$tmp/upstream.json" >/dev/null; then
+    install -m 644 "$tmp/upstream.json" "$upstream.new" && mv "$upstream.new" "$upstream"
+  elif [ -s "$upstream" ]; then
+    echo "could not fetch the vendor's translations from $url, using the copy of $(date -u -r "$upstream" +%Y-%m-%dT%H:%MZ)" >&2
+  else
+    echo "could not fetch the vendor's translations from $url and there is no earlier copy: the file holds the service's own entries alone" >&2
+  fi
 fi
 
 if ! mine=$(entries "$own"); then
@@ -65,9 +74,19 @@ if [ -s "$upstream" ] && ! theirs=$(entries "$upstream"); then theirs=""; fi
   printf ']\n'
 } > "$tmp/merged.json"
 
-if [ -s "$out" ] && cmp -s "$tmp/merged.json" "$out"; then
-  echo "translations unchanged"
-else
+rebuilt=""
+if ! { [ -s "$out" ] && cmp -s "$tmp/merged.json" "$out"; }; then
   install -m 644 "$tmp/merged.json" "$out.new" && mv "$out.new" "$out" || exit 1
-  echo "translations written to $out ($(wc -c < "$out" | tr -d ' ') bytes)"
+  rebuilt=1
+  echo "translations built: $out ($(wc -c < "$out" | tr -d ' ') bytes)"
+fi
+
+# Into Fleet's data directory as the fleet user's file, replaced by rename.
+install -d -m 750 -o fleet -g fleet "$(dirname "$live")" || exit 1
+if [ -s "$live" ] && cmp -s "$out" "$live"; then
+  touch "$live"
+else
+  if [ -e "$live" ] && [ -z "$rebuilt" ]; then echo "Fleet replaced its copy of the translations, putting the built ones back"; fi
+  install -m 600 -o fleet -g fleet "$out" "$live.cloudmodel" && mv "$live.cloudmodel" "$live" || exit 1
+  echo "translations written to $live"
 fi

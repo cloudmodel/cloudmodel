@@ -1,10 +1,12 @@
 [Unit]
-Description=Refresh Fleet's CPE translations from the vendor's list
+Description=Keep Fleet's CPE translations (own entries in front of the vendor's list)
 
 [Timer]
-OnBootSec=15min
-OnUnitActiveSec=1d
-RandomizedDelaySec=30min
+# Every ten minutes on the minute, so also right at midnight UTC: Fleet
+# leaves a copy alone that was modified today.
+OnCalendar=*:0/10
+AccuracySec=1s
+OnBootSec=5min
 
 [Install]
 WantedBy=timers.target

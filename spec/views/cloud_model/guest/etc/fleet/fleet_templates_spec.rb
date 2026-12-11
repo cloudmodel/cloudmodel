@@ -36,9 +36,11 @@ RSpec.describe 'fleet guest templates', type: :view do
       model.cpe_translations.build software_name: '/^Talk - .+$/', skip: true
     end
 
-    it 'points fleet at the translations file built in the guest' do
+    # Fleet's HTTP client refuses loopback addresses, and a failed download
+    # of the translations stops the sync of all its vulnerability feeds.
+    it 'does not point fleet at a URL for the translations' do
       config = YAML.safe_load render_template('etc/fleet/fleet_yml')
-      expect(config['vulnerabilities']).to eq('databases_path' => '/var/lib/fleet/vulndb', 'cpe_translations_url' => 'http://127.0.0.1:8089/cpe_translations.json')
+      expect(config['vulnerabilities']).to eq('databases_path' => '/var/lib/fleet/vulndb')
     end
 
     it 'renders the own entries as a JSON list in Fleet´s format' do
@@ -53,16 +55,21 @@ RSpec.describe 'fleet guest templates', type: :view do
       expect(JSON.parse(render_template('etc/fleet/cpe_translations_own_json')).size).to eq 1
     end
 
-    it 'builds the file from the own entries and the vendor´s list on the data volume' do
+    it 'builds the file from the own entries and the vendor´s list and keeps it where Fleet reads its copy' do
       script = render_template('etc/fleet/build_cpe_translations_sh')
       expect(script).to include 'own=/etc/fleet/cpe_translations.own.json'
       expect(script).to include 'out=/var/lib/fleet/cpe_translations/cpe_translations.json'
+      expect(script).to include 'live=/var/lib/fleet/vulndb/cpe_translations.json'
       expect(script).to include 'url=https://github.com/fleetdm/nvd/releases/latest/download/cpe_translations.json'
+      # renewed on every run: Fleet leaves a copy alone that was modified today
+      expect(script).to include 'touch "$live"'
+      expect(script).to include 'install -m 600 -o fleet -g fleet "$out" "$live.cloudmodel" && mv "$live.cloudmodel" "$live"'
     end
 
-    it 'serves the built file on the socket of the service´s port' do
-      expect(render_template('etc/fleet/serve_cpe_translations_sh')).to include 'file=/var/lib/fleet/cpe_translations/cpe_translations.json'
-      expect(render_template('etc/systemd/system/fleet_cpe_translations_http_socket')).to include "ListenStream=127.0.0.1:8089\n"
+    it 'runs the build every ten minutes on the minute, so also at midnight' do
+      timer = render_template('etc/systemd/system/fleet_cpe_translations_timer')
+      expect(timer).to include "OnCalendar=*:0/10\n"
+      expect(timer).to include "AccuracySec=1s\n"
     end
   end
 

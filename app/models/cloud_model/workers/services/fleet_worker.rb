@@ -12,11 +12,11 @@ module CloudModel
       #   creates the first administrator and the API-only provisioning user
       #   once, then converges enroll secret and settings with `fleetctl apply`.
       #
-      # A service with CPE translations of its own also gets the build of
-      # Fleet's translations file (`fleet_cpe_translations.service` before
-      # Fleet and daily by its timer) and the socket that serves the file to
-      # Fleet on localhost; {#sync_cpe_translations} brings changed entries
-      # into a running guest.
+      # A service with CPE translations of its own also gets the build that
+      # keeps Fleet's translations file (`fleet_cpe_translations.service`
+      # before Fleet and every ten minutes by its timer);
+      # {#sync_cpe_translations} brings entries, build and units into a
+      # running guest without a deploy.
       class FleetWorker < CloudModel::Workers::Services::BaseWorker
         def write_config
           comment_sub_step "Config fleet #{@model.effective_fleet_version} (usage statistics #{@model.telemetry ? 'on' : 'off'})"
@@ -38,45 +38,75 @@ module CloudModel
           write_cpe_translations if @model.cpe_translations?
         end
 
-        # The service's own translations, the script that builds Fleet's
-        # translations file from them and the vendor's list, and the script
-        # that answers Fleet's download on localhost (run as the fleet user).
+        # The service's own translations and the script that builds Fleet's
+        # translations file from them and the vendor's list.
         def write_cpe_translations
           comment_sub_step "Config fleet CPE translations (#{@model.active_cpe_translations.size} own)"
           render_to_guest "/cloud_model/guest/etc/fleet/cpe_translations.own.json", CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE, 0644, guest: @guest, model: @model
           render_to_guest "/cloud_model/guest/etc/fleet/build_cpe_translations.sh", "/etc/fleet/build_cpe_translations.sh", 0700, guest: @guest, model: @model
-          render_to_guest "/cloud_model/guest/etc/fleet/serve_cpe_translations.sh", "/etc/fleet/serve_cpe_translations.sh", 0750, guest: @guest, model: @model
-          chroot! @guest.deploy_path, "chown root:root /etc/fleet/build_cpe_translations.sh #{CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE} && chown root:fleet /etc/fleet/serve_cpe_translations.sh && chmod 750 /etc/fleet/serve_cpe_translations.sh", "Failed to set fleet CPE translations ownership"
+          chroot! @guest.deploy_path, "chown root:root /etc/fleet/build_cpe_translations.sh #{CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE}", "Failed to set fleet CPE translations ownership"
         end
 
-        # Brings the service's current translations into the running guest
-        # and rebuilds Fleet's translations file there; Fleet reads it with
-        # its next vulnerability run. Only a guest deployed with translations
-        # has the build and the socket Fleet is pointed at — a first entry
-        # needs a deploy.
-        #
-        # @return [Hash] `{state: :applied|:deploy_required|:failed, output: String}`
-        def sync_cpe_translations
-          success, = @guest.exec "test -x /etc/fleet/build_cpe_translations.sh"
-          return { state: :deploy_required, output: '' } unless success
+        # Units of the translations build, rendered into the guest on deploy
+        # and by {#sync_cpe_translations}.
+        CPE_TRANSLATIONS_UNITS = %w[fleet_cpe_translations.service fleet_cpe_translations.timer].freeze
 
-          own = CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE
-          payload = Base64.strict_encode64 @model.cpe_translations_json
-          script = "set -e; echo #{payload} | base64 -d > #{own}.new; chmod 644 #{own}.new; mv #{own}.new #{own}; /etc/fleet/build_cpe_translations.sh 2>&1"
-          success, output = @guest.exec "bash -c #{script.shellescape}"
+        # What an earlier way of handing the file to Fleet left in a guest: a
+        # socket on localhost Fleet was pointed at (its HTTP client refuses
+        # loopback addresses, which stopped the sync of all its feeds).
+        CPE_TRANSLATIONS_LEFTOVERS = %w[
+          /etc/systemd/system/fleet_cpe_translations_http.socket
+          /etc/systemd/system/fleet_cpe_translations_http@.service
+          /etc/systemd/system/sockets.target.wants/fleet_cpe_translations_http.socket
+          /etc/fleet/serve_cpe_translations.sh
+        ].freeze
+
+        # Brings the service's current translations into the running guest
+        # without a deploy: the own entries, the build script and its units
+        # (also into a guest deployed without any), then one build, which
+        # writes Fleet's translations file; Fleet reads it with its next
+        # vulnerability run. A service without entries gets the timer
+        # switched off instead. Fleet is restarted only when its config
+        # still carried the `cpe_translations_url` of the earlier setup.
+        #
+        # @return [Hash] `{state: :applied|:failed, output: String}`
+        def sync_cpe_translations
+          lines = ["set -e", 'put() { printf %s "$2" | base64 -d > "$1.new"; chmod "$3" "$1.new"; mv "$1.new" "$1"; }']
+          if @model.cpe_translations?
+            locals = { guest: @guest, model: @model }
+            files = [
+              [CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE, @model.cpe_translations_json, '644'],
+              ['/etc/fleet/build_cpe_translations.sh', render("/cloud_model/guest/etc/fleet/build_cpe_translations.sh", locals), '700']
+            ] + CPE_TRANSLATIONS_UNITS.map { |unit| ["/etc/systemd/system/#{unit}", render("/cloud_model/guest/etc/systemd/system/#{unit}", locals), '644'] }
+            lines += files.map { |path, content, mode| "put #{path.shellescape} #{Base64.strict_encode64 content} #{mode}" }
+          end
+          lines << "systemctl disable --now fleet_cpe_translations_http.socket >/dev/null 2>&1 || true"
+          lines << "rm -f #{CPE_TRANSLATIONS_LEFTOVERS.map(&:shellescape).join(' ')}"
+          lines << "systemctl daemon-reload"
+          if @model.cpe_translations?
+            lines << "systemctl enable #{CPE_TRANSLATIONS_UNITS.join(' ')} >/dev/null 2>&1"
+            lines << "systemctl start fleet_cpe_translations.timer"
+            lines << "/etc/fleet/build_cpe_translations.sh 2>&1"
+          else
+            lines << "systemctl disable --now fleet_cpe_translations.timer >/dev/null 2>&1 || true"
+            lines << "systemctl disable fleet_cpe_translations.service >/dev/null 2>&1 || true"
+            lines << "echo 'no own translations: build switched off, Fleet goes back to its vendor´s list with the next release'"
+          end
+          lines << "if grep -q 'cpe_translations_url:' /etc/fleet/fleet.yml; then sed -i -e '/cpe_translations_url:/d' -e '/Built in the guest: the service/d' /etc/fleet/fleet.yml; systemctl restart fleet.service; echo 'fleet restarted without cpe_translations_url'; fi"
+
+          success, output = @guest.exec "bash -c #{lines.join("\n").shellescape}"
           { state: success ? :applied : :failed, output: output.to_s }
         end
 
         def enable_cpe_translations
-          comment_sub_step "Add fleet CPE translations build and socket to runlevel default"
+          comment_sub_step "Add fleet CPE translations build to runlevel default"
           units = "#{@guest.deploy_path.shellescape}/etc/systemd/system"
-          %w[fleet_cpe_translations.service fleet_cpe_translations.timer fleet_cpe_translations_http.socket fleet_cpe_translations_http@.service].each do |unit|
+          CPE_TRANSLATIONS_UNITS.each do |unit|
             render_to_remote "/cloud_model/guest/etc/systemd/system/#{unit}", "#{units}/#{unit}", 0644, guest: @guest, model: @model
           end
-          @host.exec "mkdir -p #{units}/timers.target.wants #{units}/sockets.target.wants && " \
+          @host.exec "mkdir -p #{units}/timers.target.wants && " \
             "ln -sf /etc/systemd/system/fleet_cpe_translations.service #{units}/multi-user.target.wants/ && " \
-            "ln -sf /etc/systemd/system/fleet_cpe_translations.timer #{units}/timers.target.wants/ && " \
-            "ln -sf /etc/systemd/system/fleet_cpe_translations_http.socket #{units}/sockets.target.wants/"
+            "ln -sf /etc/systemd/system/fleet_cpe_translations.timer #{units}/timers.target.wants/"
         end
 
         def auto_start
