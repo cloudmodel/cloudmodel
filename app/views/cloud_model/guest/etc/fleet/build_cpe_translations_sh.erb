@@ -1,0 +1,73 @@
+#!/bin/bash
+# Rendered by cloudmodel, do not edit on the guest. Builds the translations
+# file Fleet matches software to products of the vulnerability database with:
+# the entries of this service first (Fleet takes the first entry that matches
+# a piece of software), then the list Fleet's vendor publishes. Run at boot
+# before Fleet, daily by fleet_cpe_translations.timer and after the entries
+# changed.
+#
+# The vendor's list is fetched on every run; when that fails, or what comes
+# back is not a list of translations, the last good copy is used. Without
+# any copy yet the file holds the service's own entries alone.
+set -uo pipefail
+
+own=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_OWN_FILE.shellescape %>
+dir=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_DIR.shellescape %>
+out=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_FILE.shellescape %>
+url=<%== CloudModel::Services::Fleet::CPE_TRANSLATIONS_UPSTREAM_URL.shellescape %>
+upstream="$dir/upstream.json"
+
+# The file on one line without the brackets of the array around it; fails
+# when the file is not an array of translations.
+entries() {
+  local body
+  body=$(tr '\n\r\t' '   ' < "$1" | sed -e 's/^ *//' -e 's/ *$//')
+  case "$body" in
+    "["*"]") ;;
+    *) return 1 ;;
+  esac
+  body=${body#"["}
+  body=${body%"]"}
+  body=$(printf '%s' "$body" | sed -e 's/^ *//' -e 's/ *$//')
+  if [ -n "$body" ]; then
+    case "$body" in
+      "{"*'"software"'*"}") ;;
+      *) return 1 ;;
+    esac
+  fi
+  printf '%s' "$body"
+}
+
+install -d -m 755 "$dir" || exit 1
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+if curl -fsSL --retry 1 --connect-timeout 10 --max-time 30 -o "$tmp/upstream.json" "$url" && entries "$tmp/upstream.json" >/dev/null; then
+  install -m 644 "$tmp/upstream.json" "$upstream.new" && mv "$upstream.new" "$upstream"
+elif [ -s "$upstream" ]; then
+  echo "could not fetch the vendor's translations from $url, using the copy of $(date -u -r "$upstream" +%Y-%m-%dT%H:%MZ)" >&2
+else
+  echo "could not fetch the vendor's translations from $url and there is no earlier copy: the file holds the service's own entries alone" >&2
+fi
+
+if ! mine=$(entries "$own"); then
+  echo "$own is not a list of translations, keeping $out as it is" >&2
+  exit 1
+fi
+theirs=""
+if [ -s "$upstream" ] && ! theirs=$(entries "$upstream"); then theirs=""; fi
+
+{
+  printf '['
+  printf '%s' "$mine"
+  if [ -n "$mine" ] && [ -n "$theirs" ]; then printf ','; fi
+  printf '%s' "$theirs"
+  printf ']\n'
+} > "$tmp/merged.json"
+
+if [ -s "$out" ] && cmp -s "$tmp/merged.json" "$out"; then
+  echo "translations unchanged"
+else
+  install -m 644 "$tmp/merged.json" "$out.new" && mv "$out.new" "$out" || exit 1
+  echo "translations written to $out ($(wc -c < "$out" | tr -d ' ') bytes)"
+fi

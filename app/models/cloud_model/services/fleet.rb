@@ -99,6 +99,24 @@ module CloudModel
       #     before (`host_emails`, source `google_chrome_profiles`).
       field :chrome_profiles, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] cpe_translations
+      #   @return [Array<CpeTranslation>] corrections of how Fleet matches
+      #     software to products of the vulnerability database. With at least
+      #     one, the guest builds Fleet's translations file itself: these
+      #     entries in front of the list Fleet's vendor publishes (fetched
+      #     daily, the last good copy kept), served to Fleet on localhost
+      #     ({#cpe_translations_url}). Without any, Fleet downloads its
+      #     vendor's list as it does by default.
+      embeds_many :cpe_translations, class_name: "CloudModel::Services::Fleet::CpeTranslation", inverse_of: :service
+      accepts_nested_attributes_for :cpe_translations, allow_destroy: true, reject_if: ->(attrs) {
+        attrs['id'].blank? && %w[software_name bundle_identifier vendor product].all? { |key| attrs[key].blank? }
+      }
+
+      # @!attribute [rw] cpe_translations_port
+      #   @return [Integer] port on localhost the built translations file is
+      #     served to Fleet at (default: 8089)
+      field :cpe_translations_port, type: Integer, default: 8089
+
       # Fleet's built-in query behind {#chrome_profiles}, sent back as the
       # override when the switch is turned on again (an override of `null`
       # disables the query and stays until replaced).
@@ -107,9 +125,19 @@ module CloudModel
       # Provisioning token and vulnerability feeds; meant to be a data volume.
       DATA_DIR = '/var/lib/fleet'.freeze
 
+      # The translations file built in the guest and the last good copy of
+      # the vendor's list; on the data volume, so both survive a redeploy.
+      CPE_TRANSLATIONS_DIR = "#{DATA_DIR}/cpe_translations".freeze
+      CPE_TRANSLATIONS_FILE = "#{CPE_TRANSLATIONS_DIR}/cpe_translations.json".freeze
+      # The entries of this service as rendered into the guest.
+      CPE_TRANSLATIONS_OWN_FILE = '/etc/fleet/cpe_translations.own.json'.freeze
+      # The newest list of Fleet's vendor (asset of the latest release).
+      CPE_TRANSLATIONS_UPSTREAM_URL = 'https://github.com/fleetdm/nvd/releases/latest/download/cpe_translations.json'.freeze
+
       DATABASE_NAME = 'fleet'.freeze
       DATABASE_USER = 'fleet'.freeze
 
+      validates :cpe_translations_port, numericality: { only_integer: true, greater_than: 1023, less_than: 65536 }
       validates :cisa_known_exploits_url, format: { with: %r{\Ahttps?://\S+\z} }, allow_blank: true
       validates :admin_email, presence: true, format: { with: /\A[^@\s]+@[^@\s]+\z/ }
       validate :guest_must_have_database_and_redis
@@ -177,6 +205,28 @@ module CloudModel
       # @return [String] SAML entity id of Fleet
       def effective_sso_entity_id
         sso_entity_id.presence || guest.external_hostname
+      end
+
+      # @return [Array<CpeTranslation>] the entries that are not about to be removed
+      def active_cpe_translations
+        cpe_translations.reject(&:marked_for_destruction?)
+      end
+
+      # @return [Boolean] whether the guest builds Fleet's translations file
+      def cpe_translations?
+        active_cpe_translations.any?
+      end
+
+      # @return [String] this service's entries in the format of Fleet's
+      #   translations file, one entry per line
+      def cpe_translations_json
+        entries = active_cpe_translations.map { |translation| JSON.generate translation.to_entry }
+        "[\n#{entries.join(",\n")}\n]\n"
+      end
+
+      # @return [String] where Fleet fetches the built translations file
+      def cpe_translations_url
+        "http://127.0.0.1:#{cpe_translations_port}/cpe_translations.json"
       end
 
       # Generates the missing secrets (database password, server key, enroll

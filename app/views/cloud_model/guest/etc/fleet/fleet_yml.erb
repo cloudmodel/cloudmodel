@@ -21,3 +21,7 @@ vulnerabilities:
 <% if model.cisa_known_exploits_url.present? -%>
   cisa_known_exploits_url: <%== model.cisa_known_exploits_url.to_json %>
 <% end -%>
+<% if model.cpe_translations? -%>
+  # Built in the guest: the service's own entries in front of the vendor's list.
+  cpe_translations_url: <%== model.cpe_translations_url.to_json %>
+<% end -%>

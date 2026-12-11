@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Fleet's CPE translations from the vendor's list
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Build Fleet's CPE translations (own entries in front of the vendor's list)
+Wants=network-online.target
+After=network-online.target
+Before=fleet.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/fleet/build_cpe_translations.sh
+
+[Install]
+WantedBy=multi-user.target

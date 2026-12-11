@@ -1,0 +1,9 @@
+[Unit]
+Description=Fleet's CPE translations (one request)
+
+[Service]
+ExecStart=/etc/fleet/serve_cpe_translations.sh
+User=fleet
+Group=fleet
+StandardInput=socket
+StandardError=journal

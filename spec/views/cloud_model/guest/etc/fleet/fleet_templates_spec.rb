@@ -30,6 +30,42 @@ RSpec.describe 'fleet guest templates', type: :view do
     expect(config['vulnerabilities']).to eq('databases_path' => '/var/lib/fleet/vulndb', 'cisa_known_exploits_url' => 'https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json')
   end
 
+  context 'with CPE translations of its own' do
+    before do
+      model.cpe_translations.build software_name: 'zlib', software_source: 'homebrew_packages', vendor: 'zlib', product: 'zlib'
+      model.cpe_translations.build software_name: '/^Talk - .+$/', skip: true
+    end
+
+    it 'points fleet at the translations file built in the guest' do
+      config = YAML.safe_load render_template('etc/fleet/fleet_yml')
+      expect(config['vulnerabilities']).to eq('databases_path' => '/var/lib/fleet/vulndb', 'cpe_translations_url' => 'http://127.0.0.1:8089/cpe_translations.json')
+    end
+
+    it 'renders the own entries as a JSON list in Fleet´s format' do
+      expect(JSON.parse(render_template('etc/fleet/cpe_translations_own_json'))).to eq [
+        { 'software' => { 'name' => ['zlib'], 'source' => ['homebrew_packages'] }, 'filter' => { 'product' => ['zlib'], 'vendor' => ['zlib'] } },
+        { 'software' => { 'name' => ['/^Talk - .+$/'] }, 'filter' => { 'skip' => true } }
+      ]
+    end
+
+    it 'leaves out an entry that is about to be removed' do
+      model.cpe_translations.first.flagged_for_destroy = true
+      expect(JSON.parse(render_template('etc/fleet/cpe_translations_own_json')).size).to eq 1
+    end
+
+    it 'builds the file from the own entries and the vendor´s list on the data volume' do
+      script = render_template('etc/fleet/build_cpe_translations_sh')
+      expect(script).to include 'own=/etc/fleet/cpe_translations.own.json'
+      expect(script).to include 'out=/var/lib/fleet/cpe_translations/cpe_translations.json'
+      expect(script).to include 'url=https://github.com/fleetdm/nvd/releases/latest/download/cpe_translations.json'
+    end
+
+    it 'serves the built file on the socket of the service´s port' do
+      expect(render_template('etc/fleet/serve_cpe_translations_sh')).to include 'file=/var/lib/fleet/cpe_translations/cpe_translations.json'
+      expect(render_template('etc/systemd/system/fleet_cpe_translations_http_socket')).to include "ListenStream=127.0.0.1:8089\n"
+    end
+  end
+
   it 'renders the database preparation with quoted password and the migrations' do
     script = render_template('etc/fleet/prepare_db_sh')
     expect(script).to include "CREATE USER IF NOT EXISTS 'fleet'@'127.0.0.1' IDENTIFIED BY 'pa''ss';"
