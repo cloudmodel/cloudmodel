@@ -15,7 +15,15 @@ describe CloudModel::Workers::Services::MysqlWorker do
     before do
       allow(subject).to receive(:comment_sub_step)
       allow(subject).to receive(:render_to_guest)
+      allow(subject).to receive(:chroot!)
       allow(host).to receive(:exec!)
+    end
+
+    # A template from before the build selected it would leave the rendered
+    # options unread and the server in a restart loop.
+    it 'should make the server´s mysql.cnf the my.cnf of the guest on every deploy' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{\Aupdate-alternatives --install /etc/mysql/my\.cnf my\.cnf /etc/mysql/mysql\.cnf 300 && test .*readlink -f /etc/mysql/my\.cnf.* = /etc/mysql/mysql\.cnf\z}, 'Failed to make /etc/mysql/mysql.cnf the my.cnf')
+      subject.write_config
     end
 
     it 'should render the server options' do
