@@ -57,6 +57,13 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should put the CA of the token provider in place when there is one' do
+      model.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
+      model.oauth2_ca = 'CA PEM'
+      expect(subject).to receive(:upload_to_guest).with('CA PEM', '/etc/mail/tls/oauth2-ca.crt', '0644')
+      subject.write_config
+    end
+
     context 'with the filter' do
       let(:key) { OpenSSL::PKey::RSA.generate(1024).to_pem }
 

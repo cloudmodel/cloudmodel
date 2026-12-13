@@ -10,7 +10,8 @@
   takes delivery over LMTP. Logins use a password (`set_password`, stored
   as PBKDF2 hash) and, with `oauth2_introspection_url` set, an OAuth 2
   access token (OAUTHBEARER/XOAUTH2) that Dovecot shows to that URL; the
-  answer's `oauth2_username_attribute` is the mailbox. A mailbox without
+  answer's `oauth2_username_attribute` is the mailbox (`oauth2_ca` for a
+  provider behind a private CA). A mailbox without
   password takes tokens only. With `spam_filter` (on by default) rspamd
   checks every message as milter (SPF, DKIM, DMARC, scores; `greylisting`),
   refuses from `spam_reject_score`, marks from `spam_junk_score` — a Sieve

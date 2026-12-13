@@ -76,6 +76,11 @@ module CloudModel
       #   @return [String] attribute of the answer that holds the mailbox address
       field :oauth2_username_attribute, type: String, default: 'email'
 
+      # @!attribute [rw] oauth2_ca
+      #   @return [String, nil] CA certificates (PEM) the provider's
+      #     certificate is checked against; blank uses the system's
+      field :oauth2_ca, type: String, default: nil
+
       # @!attribute [rw] relay_host
       #   @return [String, nil] server all outgoing mail is handed to
       #     (`host` or `host:port`); blank delivers to the recipients' servers
@@ -130,6 +135,7 @@ module CloudModel
       TLS_DIR = '/etc/mail/tls'.freeze
       CERT_PATH = "#{TLS_DIR}/mail.crt".freeze
       KEY_PATH = "#{TLS_DIR}/mail.key".freeze
+      OAUTH2_CA_PATH = "#{TLS_DIR}/oauth2-ca.crt".freeze
       # A password field no password fits (an empty one would fit the empty password).
       NO_PASSWORD = '{CRYPT}*'.freeze
 
@@ -158,6 +164,7 @@ module CloudModel
       validates :hostname, format: { with: DOMAIN_FORMAT }, allow_blank: true
       validates :oauth2_introspection_url, format: { with: %r{\Ahttps?://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :oauth2_username_attribute, format: { with: /\A[A-Za-z0-9_.-]+\z/ }
+      validate :oauth2_ca_must_be_certificates
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
@@ -408,6 +415,13 @@ module CloudModel
       def reject_score_must_be_above_junk_score
         return unless spam_junk_score.to_f.positive? && spam_reject_score.to_f.positive?
         errors.add :spam_reject_score, :greater_than, count: spam_junk_score if spam_reject_score.to_f <= spam_junk_score.to_f
+      end
+
+      def oauth2_ca_must_be_certificates
+        return if oauth2_ca.blank?
+        OpenSSL::X509::Certificate.load(oauth2_ca).any? or raise OpenSSL::X509::CertificateError
+      rescue OpenSSL::OpenSSLError
+        errors.add :oauth2_ca, :invalid
       end
 
       def virus_scan_needs_the_filter

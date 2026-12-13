@@ -46,6 +46,9 @@ oauth2 {
   introspection_mode = auth
   introspection_url = <%= model.oauth2_introspection_url %>
   username_attribute = <%= model.oauth2_username_attribute %>
+<% if model.oauth2_ca.present? -%>
+  ssl_client_ca_file = <%= CloudModel::Services::Mail::OAUTH2_CA_PATH %>
+<% end -%>
 }
 <% end -%>
 

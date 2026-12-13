@@ -222,6 +222,21 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'oauth2_ca' do
+    it 'should take certificates and nothing else' do
+      key = OpenSSL::PKey::RSA.generate(1024)
+      cert = OpenSSL::X509::Certificate.new.tap do |c|
+        c.subject = c.issuer = OpenSSL::X509::Name.parse('/CN=Test CA'); c.public_key = key.public_key
+        c.serial = 1; c.not_before = Time.now; c.not_after = Time.now + 60; c.sign key, 'SHA256'
+      end
+      subject.oauth2_ca = cert.to_pem
+      expect(subject).to be_valid
+      subject.oauth2_ca = "ssl_client_require_valid_cert = no"
+      expect(subject).not_to be_valid
+      expect(subject.errors[:oauth2_ca]).to be_present
+    end
+  end
+
   describe 'oauth2?' do
     it { expect(subject.oauth2?).to eq false }
 

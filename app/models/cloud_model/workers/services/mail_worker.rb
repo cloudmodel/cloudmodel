@@ -35,6 +35,7 @@ module CloudModel
           chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (newaliases || true)", "Failed to compile the Postfix tables"
 
           write_certificate
+          upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
           write_filter_config if @model.spam_filter
 
           dir = CloudModel::Services::Mail::VMAIL_DIR

@@ -37,6 +37,13 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf).to include "unix_listener /var/spool/postfix/private/auth {"
     end
 
+    it 'checks the provider against its own CA only when one is given' do
+      model.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'ssl_client_ca_file'
+      model.oauth2_ca = 'PEM'
+      expect(render_template('dovecot/dovecot_conf')).to include "  username_attribute = email\n  ssl_client_ca_file = /etc/mail/tls/oauth2-ca.crt\n}"
+    end
+
     it 'takes no tokens unless an introspection URL is set' do
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).not_to include 'oauth'
