@@ -26,7 +26,7 @@ describe CloudModel::Services::Mail do
   it { expect(subject).to have_field(:message_size_limit).of_type(Integer).with_default_value_of 52428800 }
   it { expect(subject).to belong_to(:ssl_cert).of_type CloudModel::Certificate }
   it { expect(subject.kind).to eq :mail }
-  it { expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd] }
+  it { expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd, :fail2ban] }
   it { expect(subject.allow_public_service?).to eq true }
   it { expect(subject.used_ports).to eq [[25, :tcp], [465, :tcp], [587, :tcp], [993, :tcp]] }
   it { expect(subject).to be_valid }
@@ -34,12 +34,36 @@ describe CloudModel::Services::Mail do
   describe 'components_needed' do
     it 'should leave the filter out when it is off' do
       subject.spam_filter = false
-      expect(subject.components_needed).to eq [:postfix, :dovecot]
+      expect(subject.components_needed).to eq [:postfix, :dovecot, :fail2ban]
     end
 
     it 'should add ClamAV with the virus scan' do
       subject.virus_scan = true
-      expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd, :clamav]
+      expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd, :clamav, :fail2ban]
+    end
+  end
+
+  describe 'login ban' do
+    it { expect(subject.login_ban).to eq true }
+
+    it 'should need no fail2ban when it is off' do
+      subject.login_ban = false
+      expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd]
+    end
+
+    it 'should take addresses and networks that are never shut out' do
+      subject.login_ban_ignored_string = "192.0.2.10, 2001:db8::/32\n198.51.100.0/24"
+      expect(subject.login_ban_ignored).to eq %w[192.0.2.10 2001:db8::/32 198.51.100.0/24]
+      expect(subject).to be_valid
+      expect(subject.login_ban_ignored_string).to eq "192.0.2.10\n2001:db8::/32\n198.51.100.0/24"
+    end
+
+    it 'should refuse what is no address' do
+      ['example.com', '192.0.2.999', "192.0.2.1\nbantime = 1", '192.0.2.1 [sshd]', '1/2/3'].each do |address|
+        subject.login_ban_ignored = ['192.0.2.1', address]
+        expect(subject).not_to be_valid, address
+        expect(subject.errors[:login_ban_ignored]).to be_present
+      end
     end
   end
 

@@ -1,0 +1,7 @@
+# Written by the deploy. Failed logins as Dovecot 2.4 writes them ("Login
+# aborted: … (auth failed, 1 attempts in 2 secs) …"), which the
+# distribution's filter does not know. The address is the one at the end of
+# the line: what a client sends as user name stands before it.
+[Definition]
+failregex = ^.*-login: Login aborted: [^(]*\(auth failed, \d+ attempts(?: in \d+ secs)?\).*, rip=<HOST>, lip=[0-9a-fA-F.:]+,(?: [^,<>]+,)* session=<[^<>]+>\s*$
+journalmatch = _SYSTEMD_UNIT=dovecot.service

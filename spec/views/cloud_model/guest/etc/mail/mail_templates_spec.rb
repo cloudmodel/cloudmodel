@@ -79,6 +79,7 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf).to include "virtual_mailbox_domains = example.com, example.org\n"
       expect(conf).to include "virtual_transport = lmtp:unix:private/dovecot-lmtp\n"
       expect(conf).to include "mydestination = localhost\n"
+      expect(conf).to include "alias_maps = hash:/etc/aliases\n"
       expect(conf).to include "message_size_limit = 52428800\n"
     end
 
@@ -169,6 +170,44 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf).to include 'servers = "/run/clamav/clamd.ctl";'
       expect(conf).to include 'action = "reject";'
       expect(conf).not_to include 'enabled = false'
+    end
+  end
+
+  describe 'the login ban' do
+    it 'watches the logins of Postfix and Dovecot in the journal and bans on the mail ports' do
+      conf = render_template('fail2ban/jail_d/mail_local')
+      expect(conf).to include "backend = systemd\n"
+      expect(conf).to include "maxretry = 5\n"
+      expect(conf).to include "[postfix-sasl]\nenabled = true\nport = smtp,465,submission\n"
+      expect(conf).to include "[dovecot]\nenabled = true\nfilter = dovecot-login\nport = imaps\n"
+      expect(conf).to include "ignoreip = 127.0.0.1/8 ::1\n"
+    end
+
+    describe 'the filter for Dovecot 2.4' do
+      let(:pattern) do
+        line = render_template('fail2ban/filter_d/dovecot-login_conf')[/^failregex = (.*)$/, 1]
+        Regexp.new line.sub('<HOST>', '(?<host>[0-9a-fA-F.:]+)')
+      end
+
+      it 'finds the address of a failed login' do
+        line = 'imap-login: Login aborted: Logged out (auth failed, 1 attempts in 17 secs) (auth_failed): user=<grace@example.com>, method=PLAIN, rip=192.0.2.7, lip=198.51.100.1, TLS: Connection closed, session=<Q6zyZopinKkKQwEC>'
+        expect(pattern.match(line)[:host]).to eq '192.0.2.7'
+      end
+
+      it 'is not led to another address by what a client sends as user name' do
+        line = 'imap-login: Login aborted: Logged out (auth failed, 1 attempts in 2 secs) (auth_failed): user=<x>, rip=203.0.113.9, lip=198.51.100.1, TLS, session=<a>, method=PLAIN, rip=192.0.2.7, lip=198.51.100.1, TLS, session=<Q6zy>'
+        expect(pattern.match(line)[:host]).to eq '192.0.2.7'
+      end
+
+      it 'leaves successful logins and lost connections alone' do
+        expect(pattern).not_to match 'imap-login: Logged in: user=<ada@example.com>, method=XOAUTH2, rip=192.0.2.7, lip=198.51.100.1, mpid=698, TLS, session=<Y0gt>'
+        expect(pattern).not_to match 'imap-login: Login aborted: Connection closed (disconnected during TLS handshake) (tls_handshake_not_finished): user=<>, rip=192.0.2.7, lip=198.51.100.1, session=<abc>'
+      end
+    end
+
+    it 'never shuts out the listed addresses' do
+      model.login_ban_ignored = %w[192.0.2.10 198.51.100.0/24]
+      expect(render_template('fail2ban/jail_d/mail_local')).to include "ignoreip = 127.0.0.1/8 ::1 192.0.2.10 198.51.100.0/24\n"
     end
   end
 

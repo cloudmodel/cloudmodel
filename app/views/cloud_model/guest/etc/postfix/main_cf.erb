@@ -23,6 +23,8 @@ relayhost = <%= model.relay_host %>
 virtual_mailbox_domains = <%= model.domains.join(', ') %>
 virtual_mailbox_maps = hash:/etc/postfix/vmailbox
 virtual_alias_maps = hash:/etc/postfix/virtual
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 
 smtpd_tls_cert_file = <%= CloudModel::Services::Mail::CERT_PATH %>

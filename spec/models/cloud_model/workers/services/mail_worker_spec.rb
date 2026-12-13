@@ -33,12 +33,12 @@ describe CloudModel::Workers::Services::MailWorker do
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
         expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/postfix/#{file}", "/etc/postfix/#{file}", 0644, locals)
       end
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'cd /etc/postfix && postmap vmailbox virtual sender_login && (newaliases || true)', anything)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", anything)
       subject.write_config
     end
 
     it 'should let Postfix check its configuration, which makes the queue directories Dovecot needs' do
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'cd /etc/postfix && postmap vmailbox virtual sender_login && (newaliases || true)', anything).ordered
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", anything).ordered
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'postfix check', anything).ordered
       subject.write_config
     end
@@ -79,6 +79,15 @@ describe CloudModel::Workers::Services::MailWorker do
       model.spam_filter = true
       model.dkim_keys = { 'example%2Ecom' => 'KEY' }
       expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      subject.write_config
+    end
+
+    it 'should render the jails of the login ban, and none when it is off' do
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/fail2ban/filter.d/dovecot-login.conf', '/etc/fail2ban/filter.d/dovecot-login.conf', 0644, anything)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/fail2ban/jail.d/mail.local', '/etc/fail2ban/jail.d/mail.local', 0644, anything)
+      subject.write_config
+      model.login_ban = false
+      expect(subject).not_to receive(:render_to_guest).with(/fail2ban/, anything, anything, anything)
       subject.write_config
     end
 
@@ -148,23 +157,28 @@ describe CloudModel::Workers::Services::MailWorker do
   end
 
   describe 'units' do
-    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd] }
+    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd fail2ban] }
+
+    it 'should leave fail2ban out without the login ban' do
+      model.login_ban = false
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd]
+    end
 
     it 'should be the two daemons alone without the filter' do
       model.spam_filter = false
-      expect(subject.units).to eq %w[dovecot postfix]
+      expect(subject.units).to eq %w[dovecot postfix fail2ban]
     end
 
     it 'should add ClamAV and its updater with the virus scan' do
       model.virus_scan = true
-      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon]
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon fail2ban]
     end
   end
 
   describe 'auto_start' do
     it 'should enable every unit of the service' do
       allow(subject).to receive(:comment_sub_step)
-      %w[dovecot postfix redis-server rspamd].each do |unit|
+      %w[dovecot postfix redis-server rspamd fail2ban].each do |unit|
         expect(host).to receive(:exec).with("ln -sf /lib/systemd/system/#{unit}.service /var/lib/lxc/test/rootfs/etc/systemd/system/multi-user.target.wants/")
       end
       subject.auto_start

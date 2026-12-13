@@ -33,7 +33,8 @@ module CloudModel
           TABLES.each do |table|
             render_to_guest "/cloud_model/guest/etc/postfix/#{table}", "/etc/postfix/#{table}", 0644, locals
           end
-          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (newaliases || true)", "Failed to compile the Postfix tables"
+          # local mail (cron, bounces to root) needs the alias table; the package makes none when installed unconfigured
+          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", "Failed to compile the Postfix tables"
           # makes the queue directories: Dovecot puts its sockets for Postfix
           # into one of them and starts before Postfix has run once
           chroot! @guest.deploy_path, "postfix check", "Postfix does not accept its configuration"
@@ -41,6 +42,10 @@ module CloudModel
           write_certificate
           upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
           write_filter_config if @model.spam_filter
+          if @model.login_ban
+            render_to_guest "/cloud_model/guest/etc/fail2ban/filter.d/dovecot-login.conf", "/etc/fail2ban/filter.d/dovecot-login.conf", 0644, locals
+            render_to_guest "/cloud_model/guest/etc/fail2ban/jail.d/mail.local", "/etc/fail2ban/jail.d/mail.local", 0644, locals
+          end
 
           dir = CloudModel::Services::Mail::VMAIL_DIR
           user = CloudModel::Services::Mail::VMAIL_USER
@@ -66,6 +71,7 @@ module CloudModel
           list = %w[dovecot postfix]
           list += %w[redis-server rspamd] if @model.spam_filter
           list += %w[clamav-freshclam clamav-daemon] if @model.spam_filter && @model.virus_scan
+          list << 'fail2ban' if @model.login_ban
           list
         end
 

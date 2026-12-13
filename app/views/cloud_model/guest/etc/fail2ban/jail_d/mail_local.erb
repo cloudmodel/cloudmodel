@@ -1,0 +1,25 @@
+# Written by the deploy. An address that fails to log in <%= CloudModel::Services::Mail::LOGIN_BAN_RETRIES %> times within
+# ten minutes is shut out of the mail ports for an hour, longer when it
+# comes back.
+[DEFAULT]
+backend = systemd
+banaction = nftables-multiport
+ignoreip = <%= (%w[127.0.0.1/8 ::1] + model.login_ban_ignored).join(' ') %>
+maxretry = <%= CloudModel::Services::Mail::LOGIN_BAN_RETRIES %>
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+bantime.maxtime = 1d
+
+# the distribution switches this one on; the guest's SSH is not open to the world
+[sshd]
+enabled = false
+
+[postfix-sasl]
+enabled = true
+port = smtp,465,submission
+
+[dovecot]
+enabled = true
+filter = dovecot-login
+port = imaps

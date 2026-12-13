@@ -110,6 +110,16 @@ module CloudModel
       #   @return [Boolean] show attachments to ClamAV; a message with a virus is refused
       field :virus_scan, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] login_ban
+      #   @return [Boolean] shut addresses that keep failing to log in out
+      #     of the mail ports (fail2ban)
+      field :login_ban, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] login_ban_ignored
+      #   @return [Array<String>] addresses and networks that are never
+      #     shut out, e.g. a webmailer that logs in for many users
+      field :login_ban_ignored, type: Array, default: []
+
       # @!attribute [rw] dkim_selector
       #   @return [String] selector the DKIM keys are published under
       field :dkim_selector, type: String, default: 'mail'
@@ -143,6 +153,8 @@ module CloudModel
 
       # Where rspamd reads the DKIM keys from.
       DKIM_DIR = '/var/lib/rspamd/dkim'.freeze
+      # Failed logins of one address within ten minutes before it is shut out.
+      LOGIN_BAN_RETRIES = 5
       # What the filter learned (statistics, greylist, reputation), kept by
       # its Redis; meant to be a data volume like {VMAIL_DIR}.
       FILTER_DATA_DIR = '/var/lib/redis'.freeze
@@ -175,6 +187,7 @@ module CloudModel
       validates :spam_reject_score, numericality: { greater_than: 0 }
       validate :reject_score_must_be_above_junk_score
       validate :virus_scan_needs_the_filter
+      validate :login_ban_ignored_must_be_addresses
       validate :domains_must_be_domains
       validate :mailboxes_must_be_addresses_of_the_domains
       validate :aliases_must_lead_somewhere
@@ -190,6 +203,7 @@ module CloudModel
         needed = [:postfix, :dovecot]
         needed << :rspamd if spam_filter
         needed << :clamav if spam_filter && virus_scan
+        needed << :fail2ban if login_ban
         (needed + super).uniq
       end
 
@@ -226,6 +240,16 @@ module CloudModel
       # @return [String] the domains, one per line
       def domains_string
         Array(domains).join("\n")
+      end
+
+      # @param value [String] addresses and networks separated by lines, commas or spaces
+      def login_ban_ignored_string= value
+        self.login_ban_ignored = value.to_s.split(/[\s,]+/)
+      end
+
+      # @return [String] the addresses never shut out, one per line
+      def login_ban_ignored_string
+        Array(login_ban_ignored).join("\n")
       end
 
       # @param value [String] addresses separated by lines, commas or spaces
@@ -425,6 +449,13 @@ module CloudModel
         OpenSSL::X509::Certificate.load(oauth2_ca).any? or raise OpenSSL::X509::CertificateError
       rescue OpenSSL::OpenSSLError
         errors.add :oauth2_ca, :invalid
+      end
+
+      def login_ban_ignored_must_be_addresses
+        bad = Array(login_ban_ignored).reject do |address|
+          address.to_s.match?(/\A[0-9a-fA-F.:]+(?:\/\d{1,3})?\z/) && (IPAddr.new(address.to_s) rescue false)
+        end
+        errors.add :login_ban_ignored, :invalid_networks, names: bad.join(', ') if bad.any?
       end
 
       def virus_scan_needs_the_filter

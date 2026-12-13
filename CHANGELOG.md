@@ -19,7 +19,11 @@
   the DKIM key of its domain (made and stored by the first deploy).
   What the filter learned lives in its Redis below `/var/lib/redis`, meant
   to be a second data volume. `virus_scan` adds ClamAV, whose finds are
-  refused. `dns_records` lists
+  refused. With `login_ban` (on by default)
+  fail2ban shuts an address that fails to log in five times within ten
+  minutes out of the mail ports for an hour, longer when it comes back;
+  `login_ban_ignored` lists addresses that are never shut out.
+  `dns_records` lists
   the MX, SPF, DKIM and DMARC records to publish. Uses the service's
   certificate, else a self-signed one. Needs Dovecot 2.4: Debian 13 guests.
 - **Jitsi: own STUN server** (`own_stun_server`, off by default): the

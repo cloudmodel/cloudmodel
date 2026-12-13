@@ -163,6 +163,7 @@ en:
         is_a_mailbox: "names addresses that are mailboxes already: %{names}"
         unknown_mailbox: "holds passwords for addresses that are no mailbox: %{names}"
         needs_spam_filter: needs the spam filter, which hands the messages to the scanner
+        invalid_networks: "contains what is no address or network: %{names}"
 
     models:
       cloud_model/host:

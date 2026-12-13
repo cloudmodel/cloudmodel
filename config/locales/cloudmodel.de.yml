@@ -163,6 +163,7 @@ de:
         is_a_mailbox: "nennt Adressen, die schon Postfächer sind: %{names}"
         unknown_mailbox: "hält Passwörter für Adressen, die kein Postfach sind: %{names}"
         needs_spam_filter: braucht den Spamfilter, der die Nachrichten an den Scanner gibt
+        invalid_networks: "enthält, was keine Adresse und kein Netz ist: %{names}"
 
     models:
       cloud_model/host:
