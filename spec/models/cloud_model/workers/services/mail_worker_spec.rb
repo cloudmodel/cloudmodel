@@ -37,6 +37,17 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should let Postfix check its configuration, which makes the queue directories Dovecot needs' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'cd /etc/postfix && postmap vmailbox virtual sender_login && (newaliases || true)', anything).ordered
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'postfix check', anything).ordered
+      subject.write_config
+    end
+
+    it 'should hand the mailbox directory to its user on every boot, for a volume mounted over it' do
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      subject.write_config
+    end
+
     it 'should hand the mailbox directory to its user' do
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/vmail && chown vmail:vmail /var/vmail && chmod 750 /var/vmail', anything)
       subject.write_config
@@ -45,7 +56,7 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should make a self-signed certificate when none is chosen, and only once' do
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{\Atest -s /etc/mail/tls/mail\.key \|\| openssl req -x509 .* -subj /CN\\=mail\.example\.com -addext subjectAltName\\=DNS:mail\.example\.com -keyout /etc/mail/tls/mail\.key -out /etc/mail/tls/mail\.crt\z}, anything)
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chmod 600 /etc/mail/tls/mail.key && chmod 644 /etc/mail/tls/mail.crt', anything)
-      expect(subject).not_to receive(:upload_to_guest)
+      expect(subject).not_to receive(:upload_to_guest).with(anything, %r{\A/etc/mail/tls/}, anything)
       subject.write_config
     end
 
@@ -61,6 +72,13 @@ describe CloudModel::Workers::Services::MailWorker do
       model.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
       model.oauth2_ca = 'CA PEM'
       expect(subject).to receive(:upload_to_guest).with('CA PEM', '/etc/mail/tls/oauth2-ca.crt', '0644')
+      subject.write_config
+    end
+
+    it 'should hand the directory of what the filter learned to its Redis on every boot' do
+      model.spam_filter = true
+      model.dkim_keys = { 'example%2Ecom' => 'KEY' }
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\n", '/etc/tmpfiles.d/mail.conf', '0644')
       subject.write_config
     end
 

@@ -8,7 +8,8 @@ module CloudModel
       # `main.cf`, `master.cf` and lookup tables, compiles the tables, puts
       # the certificate in place (the service's, else a self-signed one made
       # in the guest) and hands the mailbox directory to its user — also
-      # when it is a freshly attached data volume. With the filter on it
+      # when it is a freshly attached data volume (tmpfiles.d sets the owner
+      # on every boot). With the filter on it
       # also renders rspamd's settings, makes and stores the DKIM keys of
       # domains that have none, and writes them where rspamd reads them.
       class MailWorker < CloudModel::Workers::Services::BaseWorker
@@ -33,6 +34,9 @@ module CloudModel
             render_to_guest "/cloud_model/guest/etc/postfix/#{table}", "/etc/postfix/#{table}", 0644, locals
           end
           chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (newaliases || true)", "Failed to compile the Postfix tables"
+          # makes the queue directories: Dovecot puts its sockets for Postfix
+          # into one of them and starts before Postfix has run once
+          chroot! @guest.deploy_path, "postfix check", "Postfix does not accept its configuration"
 
           write_certificate
           upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
@@ -41,6 +45,11 @@ module CloudModel
           dir = CloudModel::Services::Mail::VMAIL_DIR
           user = CloudModel::Services::Mail::VMAIL_USER
           chroot! @guest.deploy_path, "mkdir -p #{dir} && chown #{user}:#{user} #{dir} && chmod 750 #{dir}", "Failed to hand the mailbox directory to #{user}"
+          # data volumes are mounted over the directories when the guest
+          # starts and come with their own owner: set it on every boot
+          volumes = "d #{dir} 0750 #{user} #{user} -\n"
+          volumes << "d #{CloudModel::Services::Mail::FILTER_DATA_DIR} 0750 redis redis -\n" if @model.spam_filter
+          upload_to_guest volumes, "/etc/tmpfiles.d/mail.conf", "0644"
         end
 
         def auto_start

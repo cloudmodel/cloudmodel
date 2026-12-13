@@ -143,6 +143,9 @@ module CloudModel
 
       # Where rspamd reads the DKIM keys from.
       DKIM_DIR = '/var/lib/rspamd/dkim'.freeze
+      # What the filter learned (statistics, greylist, reputation), kept by
+      # its Redis; meant to be a data volume like {VMAIL_DIR}.
+      FILTER_DATA_DIR = '/var/lib/redis'.freeze
       # Port rspamd takes mail from Postfix on (milter), on localhost.
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048

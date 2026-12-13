@@ -17,7 +17,9 @@
   refuses from `spam_reject_score`, marks from `spam_junk_score` — a Sieve
   rule files that into Junk — and signs the mail of logged-in clients with
   the DKIM key of its domain (made and stored by the first deploy).
-  `virus_scan` adds ClamAV, whose finds are refused. `dns_records` lists
+  What the filter learned lives in its Redis below `/var/lib/redis`, meant
+  to be a second data volume. `virus_scan` adds ClamAV, whose finds are
+  refused. `dns_records` lists
   the MX, SPF, DKIM and DMARC records to publish. Uses the service's
   certificate, else a self-signed one. Needs Dovecot 2.4: Debian 13 guests.
 - **Jitsi: own STUN server** (`own_stun_server`, off by default): the
