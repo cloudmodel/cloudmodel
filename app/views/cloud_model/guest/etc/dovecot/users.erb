@@ -1,0 +1,3 @@
+<% model.mailboxes.each do |mailbox| -%>
+<%= mailbox %>:<%= model.password_field(mailbox) %>:<%= CloudModel::Services::Mail::VMAIL_UID %>:<%= CloudModel::Services::Mail::VMAIL_UID %>::<%= model.mailbox_home(mailbox) %>::
+<% end -%>

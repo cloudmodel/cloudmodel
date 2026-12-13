@@ -156,6 +156,13 @@ en:
         open_webui_needs_ollama: needs an Ollama service in the same guest or an Ollama URL
         open_webui_needs_external_hostname: needs a guest with an external address (its hostname is the URL users and the OIDC provider reach Open WebUI at)
         open_webui_needs_python: "needs Python 3.11 or 3.12; %{os} has none of them (use %{oses})"
+        mail_needs_dovecot_2_4: "needs Dovecot 2.4; %{os} ships an older one (use %{oses})"
+        invalid_domains: "contains what is not a domain: %{names}"
+        invalid_addresses: "contains what is not a mail address: %{names}"
+        foreign_domain: "contains addresses outside the domains of the service: %{names}"
+        is_a_mailbox: "names addresses that are mailboxes already: %{names}"
+        unknown_mailbox: "holds passwords for addresses that are no mailbox: %{names}"
+        needs_spam_filter: needs the spam filter, which hands the messages to the scanner
 
     models:
       cloud_model/host:
@@ -296,6 +303,9 @@ en:
       cloud_model/services/open_webui:
         one: Open WebUI Service
         other: Open WebUI Services
+      cloud_model/services/mail:
+        one: Mail Service
+        other: Mail Services
       cloud_model/services/forgejo_runner:
         one: Forgejo Actions Runner
         other: Forgejo Actions Runners
@@ -798,6 +808,8 @@ en:
       models_missing: Configured models not present (yet)
     cloud_model/services/open_webui:
       not_reachable: Service not reachable
+    cloud_model/services/mail:
+      not_reachable: Mail server not reachable (SMTP or IMAP port)
     cloud_model/services/mongodb:
       not_reachable: Service not reachable
     cloud_model/services/nginx:

@@ -1,0 +1,192 @@
+require 'spec_helper'
+
+RSpec.describe 'mail guest templates', type: :view do
+  let(:guest) { CloudModel::Guest.new name: 'mail06', os_version: 'debian-13' }
+  let(:model) do
+    CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com example.org],
+                                   mailboxes: %w[ada@example.com grace@example.org],
+                                   aliases: "info@example.com ada@example.com, grace@example.org"
+  end
+
+  before do
+    allow(model).to receive(:guest).and_return guest
+    model.set_password 'ada@example.com', 'secret'
+  end
+
+  def render_template name
+    render template: "cloud_model/guest/etc/#{name}", locals: { guest: guest, model: model }
+    rendered
+  end
+
+  describe 'dovecot.conf' do
+    it 'serves IMAP over TLS only and keeps the mailboxes under one user' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "dovecot_config_version = 2.4.1\n"
+      expect(conf).to include "protocols = imap lmtp\n"
+      expect(conf).to include "ssl = required\n"
+      expect(conf).to include "ssl_server_cert_file = /etc/mail/tls/mail.crt\n"
+      expect(conf).to include "mail_home = /var/vmail/%{user | domain}/%{user | username}\n"
+      expect(conf).to match(/inet_listener imap \{\n    port = 0\n/)
+      expect(conf).to match(/inet_listener imaps \{\n    port = 993\n/)
+      expect(conf).to include "postmaster_address = postmaster@example.com\n"
+    end
+
+    it 'gives Postfix the sockets for delivery and for logins' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "unix_listener /var/spool/postfix/private/dovecot-lmtp {"
+      expect(conf).to include "unix_listener /var/spool/postfix/private/auth {"
+    end
+
+    it 'takes no tokens unless an introspection URL is set' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).not_to include 'oauth'
+      expect(conf).to include "  plain = yes\n  login = yes\n}"
+    end
+
+    it 'asks the provider whose token a token is' do
+      model.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "  oauthbearer = yes\n  xoauth2 = yes\n"
+      expect(conf).to include "oauth2 {\n  introspection_mode = auth\n  introspection_url = https://auth.example.com/oauth/userinfo\n  username_attribute = email\n}"
+    end
+  end
+
+  describe 'users' do
+    it 'lists every mailbox with its home and a password field' do
+      lines = render_template('dovecot/users').lines.map(&:chomp)
+      expect(lines.size).to eq 2
+      expect(lines[0]).to match(%r{\Aada@example\.com:\{PBKDF2\}\$1\$\h+\$100000\$\h+:5000:5000::/var/vmail/example\.com/ada::\z})
+      expect(lines[1]).to eq 'grace@example.org:{CRYPT}*:5000:5000::/var/vmail/example.org/grace::'
+    end
+
+    it 'never leaves a password field empty: an empty one fits the empty password' do
+      model.password_hashes = {}
+      expect(render_template('dovecot/users')).not_to match(/^[^:]+::/)
+    end
+  end
+
+  describe 'main.cf' do
+    it 'takes mail for the domains and hands it to Dovecot' do
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include "myhostname = mail.example.com\n"
+      expect(conf).to include "virtual_mailbox_domains = example.com, example.org\n"
+      expect(conf).to include "virtual_transport = lmtp:unix:private/dovecot-lmtp\n"
+      expect(conf).to include "mydestination = localhost\n"
+      expect(conf).to include "message_size_limit = 52428800\n"
+    end
+
+    it 'is no open relay and takes no login without TLS or on port 25' do
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include "mynetworks = 127.0.0.0/8 [::1]/128\n"
+      expect(conf).to include "smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination\n"
+      expect(conf).to include "smtpd_tls_auth_only = yes\n"
+      expect(conf).to include "smtpd_sasl_auth_enable = no\n"
+      expect(conf).to include "smtpd_sasl_type = dovecot\n"
+    end
+
+    it 'sends through a relay host only when one is set' do
+      expect(render_template('postfix/main_cf')).not_to include 'relayhost'
+      model.relay_host = '[smtp.example.net]:587'
+      expect(render_template('postfix/main_cf')).to include "relayhost = [smtp.example.net]:587\n"
+    end
+  end
+
+  describe 'the filter' do
+    it 'hands every message to rspamd and lets mail through when rspamd is down' do
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include "smtpd_milters = inet:localhost:11332
+"
+      expect(conf).to include "non_smtpd_milters = $smtpd_milters
+"
+      expect(conf).to include "milter_default_action = accept
+"
+      expect(render_template('rspamd/local_d/worker-proxy_inc')).to include 'bind_socket = "localhost:11332";'
+    end
+
+    it 'leaves Postfix and Dovecot without it when it is off' do
+      model.spam_filter = false
+      expect(render_template('postfix/main_cf')).not_to include 'milter'
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'sieve'
+    end
+
+    it 'files what is marked as junk into Junk before a user\'s own rules' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to match(/protocol lmtp \{[^}]*mail_plugins \{\n\s+sieve = yes/m)
+      expect(conf).to match(%r{sieve_script spam \{\n  type = before\n  path = /etc/dovecot/sieve/spam.sieve\n\}})
+      sieve = render_template('dovecot/sieve/spam_sieve')
+      expect(sieve).to include 'if header :is "X-Spam" "Yes" {'
+      expect(sieve).to include 'fileinto :create "Junk";'
+    end
+
+    it 'writes the scores, with the wait below the junk score' do
+      model.spam_junk_score = 5
+      model.spam_reject_score = 12.5
+      conf = render_template('rspamd/local_d/actions_conf')
+      expect(conf).to include "reject = 12.5;
+"
+      expect(conf).to include "add_header = 5.0;
+"
+      expect(conf).to include "greylist = 3.0;
+"
+      expect(render_template('rspamd/local_d/greylist_conf')).to include 'enabled = true;'
+    end
+
+    it 'lets nobody wait when greylisting is off' do
+      model.greylisting = false
+      expect(render_template('rspamd/local_d/actions_conf')).to include "greylist = null;
+"
+      expect(render_template('rspamd/local_d/greylist_conf')).to include 'enabled = false;'
+    end
+
+    it 'signs the mail of logged-in clients with the key of its domain' do
+      model.dkim_selector = 'k1'
+      conf = render_template('rspamd/local_d/dkim_signing_conf')
+      expect(conf).to include 'selector = "k1";'
+      expect(conf).to include 'path = "/var/lib/rspamd/dkim/$domain.key";'
+      expect(conf).to include 'sign_authenticated = true;'
+      expect(conf).to include 'allow_hdrfrom_mismatch = false;'
+      # without the fallback to path and selector rspamd signs nothing
+      expect(conf).not_to include 'try_fallback'
+    end
+
+    it 'shows receivers the results and keeps rspamd\'s data in the local Redis' do
+      expect(render_template('rspamd/local_d/milter_headers_conf')).to include 'use = ["authentication-results", "x-spam-status", "x-virus"];'
+      expect(render_template('rspamd/local_d/redis_conf')).to include 'servers = "127.0.0.1";'
+    end
+
+    it 'asks ClamAV only when the virus scan is on, and then refuses what it finds' do
+      expect(render_template('rspamd/local_d/antivirus_conf')).to include "enabled = false;
+"
+      model.virus_scan = true
+      conf = render_template('rspamd/local_d/antivirus_conf')
+      expect(conf).to include 'servers = "/run/clamav/clamd.ctl";'
+      expect(conf).to include 'action = "reject";'
+      expect(conf).not_to include 'enabled = false'
+    end
+  end
+
+  describe 'master.cf' do
+    it 'wants TLS, a login and the own address on both submission ports' do
+      conf = render_template('postfix/master_cf')
+      %w[submission submissions].each do |service|
+        block = conf[/^#{service} inet.*?(?=^\w)/m]
+        expect(block).to include '-o smtpd_sasl_auth_enable=yes'
+        expect(block).to include '-o smtpd_client_restrictions=permit_sasl_authenticated,reject'
+        expect(block).to include '-o smtpd_sender_restrictions=reject_sender_login_mismatch'
+      end
+      expect(conf[/^submission inet.*?(?=^\w)/m]).to include '-o smtpd_tls_security_level=encrypt'
+      expect(conf[/^submissions inet.*?(?=^\w)/m]).to include '-o smtpd_tls_wrappermode=yes'
+      expect(conf).to match(/^smtp      inet  n       -       y       -       -       smtpd\n#/)
+    end
+  end
+
+  describe 'the tables' do
+    it 'name the mailboxes, the aliases and who may send as whom' do
+      expect(render_template('postfix/vmailbox')).to include "ada@example.com OK\ngrace@example.org OK\n"
+      expect(render_template('postfix/virtual')).to include "info@example.com ada@example.com, grace@example.org\n"
+      login = render_template('postfix/sender_login')
+      expect(login).to include "ada@example.com ada@example.com\n"
+      expect(login).to include "info@example.com ada@example.com, grace@example.org\n"
+    end
+  end
+end

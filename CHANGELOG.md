@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Mail service** (`:mail`): Postfix and Dovecot from the distribution for
+  the mailboxes of `domains` (virtual mailboxes below `/var/vmail`, meant to
+  be a data volume). Postfix takes mail on port 25 and from logged-in
+  clients on 587 (STARTTLS) and 465 (TLS), who may only send as their own
+  address or an alias that leads to them; Dovecot serves IMAP on 993 and
+  takes delivery over LMTP. Logins use a password (`set_password`, stored
+  as PBKDF2 hash) and, with `oauth2_introspection_url` set, an OAuth 2
+  access token (OAUTHBEARER/XOAUTH2) that Dovecot shows to that URL; the
+  answer's `oauth2_username_attribute` is the mailbox. A mailbox without
+  password takes tokens only. With `spam_filter` (on by default) rspamd
+  checks every message as milter (SPF, DKIM, DMARC, scores; `greylisting`),
+  refuses from `spam_reject_score`, marks from `spam_junk_score` — a Sieve
+  rule files that into Junk — and signs the mail of logged-in clients with
+  the DKIM key of its domain (made and stored by the first deploy).
+  `virus_scan` adds ClamAV, whose finds are refused. `dns_records` lists
+  the MX, SPF, DKIM and DMARC records to publish. Uses the service's
+  certificate, else a self-signed one. Needs Dovecot 2.4: Debian 13 guests.
 - **Jitsi: own STUN server** (`own_stun_server`, off by default): the
   package's `config.js` sends peer-to-peer connections (a room of two) to
   the Jitsi project's STUN server, which then sees the address of both

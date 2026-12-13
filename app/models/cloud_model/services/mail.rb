@@ -1,0 +1,430 @@
+module CloudModel
+  module Services
+    # A mail server embedded in a {Guest}: Postfix takes and sends mail
+    # (SMTP on 25, submission on 587 and 465), Dovecot keeps the mailboxes
+    # and serves them (IMAP over TLS on 993). Postfix hands incoming mail to
+    # Dovecot over LMTP and asks Dovecot who a client is, so there is one
+    # place that knows the accounts.
+    #
+    # The accounts are the {#mailboxes} of the {#domains}; mail for any other
+    # address of a domain is turned away while the sender still waits,
+    # unless an entry of {#aliases} names where it goes. A client may send
+    # only under an address that is its own mailbox or an alias leading to it.
+    #
+    # Login: with {#oauth2_introspection_url} set ({#oauth2?}), a client
+    # logs in with an OAuth 2 access token (SASL OAUTHBEARER or XOAUTH2).
+    # Dovecot shows the token to that URL as a Bearer token; an answer other
+    # than 200 refuses the login, and {#oauth2_username_attribute} of the
+    # answer must be the mailbox the client asked for. The lookup does not
+    # tell which application a token was issued to: every token the provider
+    # accepts for that user opens the mailbox. A mailbox with an entry in
+    # {#password_hashes} can also log in with a password; one without has no
+    # password that would fit.
+    #
+    # The mailboxes live as Maildir below {VMAIL_DIR}, meant to be a data
+    # volume. TLS uses {#ssl_cert}; without one the deploy makes a
+    # self-signed certificate, good for trying things out only.
+    #
+    # Filtering ({#spam_filter}, on by default): every message passes rspamd
+    # before Postfix takes it. Incoming mail is checked (SPF, DKIM, DMARC,
+    # content, block lists; unknown senders wait once with {#greylisting});
+    # at {#spam_reject_score} it is refused, at {#spam_junk_score} marked and
+    # filed into the Junk folder by Dovecot. Mail of logged-in clients is
+    # signed with the DKIM key of its domain ({#dkim_keys}, made on the
+    # first deploy and kept here, because a deploy builds a new container).
+    # With {#virus_scan} attachments are shown to ClamAV as well, which needs
+    # more than a gigabyte of memory. What rspamd learns (its statistics,
+    # the greylist) lives in a Redis of the guest and starts anew with every
+    # deploy unless `/var/lib/redis` is a data volume.
+    #
+    # {#dns_records} lists what the DNS of each domain has to say (MX, SPF,
+    # DKIM, DMARC) before the world accepts its mail; setting the records
+    # is not done here.
+    #
+    # Needs Dovecot 2.4 and its configuration syntax: the guest OS must be
+    # one of {OS_VERSIONS}.
+    class Mail < Base
+      # @!attribute [rw] hostname
+      #   @return [String, nil] name the server greets with and its
+      #     certificate is for; blank uses the guest's external hostname
+      field :hostname, type: String, default: nil
+
+      # @!attribute [rw] domains
+      #   @return [Array<String>] domains the server takes mail for
+      field :domains, type: Array, default: []
+
+      # @!attribute [rw] mailboxes
+      #   @return [Array<String>] addresses that have a mailbox
+      field :mailboxes, type: Array, default: []
+
+      # @!attribute [rw] aliases
+      #   @return [String, nil] one alias a line: the address, then the
+      #     addresses its mail goes to (`info@example.com ada@example.com, grace@example.com`)
+      field :aliases, type: String, default: nil
+
+      # @!attribute [rw] password_hashes
+      #   @return [Hash{String => String}] mailbox => password hash in
+      #     Dovecot's notation (`{PBKDF2}…`); see {#set_password}. The key is
+      #     the address with its dots as `%2E` (see {.hash_key}).
+      field :password_hashes, type: Hash, default: {}
+
+      # @!attribute [rw] oauth2_introspection_url
+      #   @return [String, nil] URL that answers whose token a Bearer token is
+      field :oauth2_introspection_url, type: String, default: nil
+
+      # @!attribute [rw] oauth2_username_attribute
+      #   @return [String] attribute of the answer that holds the mailbox address
+      field :oauth2_username_attribute, type: String, default: 'email'
+
+      # @!attribute [rw] relay_host
+      #   @return [String, nil] server all outgoing mail is handed to
+      #     (`host` or `host:port`); blank delivers to the recipients' servers
+      field :relay_host, type: String, default: nil
+
+      # @!attribute [rw] message_size_limit
+      #   @return [Integer] largest message taken, in bytes
+      field :message_size_limit, type: Integer, default: 50 * 1024 * 1024
+
+      # @!attribute [rw] spam_filter
+      #   @return [Boolean] pass all mail through rspamd (checks, DKIM signing)
+      field :spam_filter, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] greylisting
+      #   @return [Boolean] let mail that looks doubtful from an unknown sender wait once
+      field :greylisting, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] spam_junk_score
+      #   @return [Float] score from which a message is marked and filed as junk
+      field :spam_junk_score, type: Float, default: 6.0
+
+      # @!attribute [rw] spam_reject_score
+      #   @return [Float] score from which a message is refused
+      field :spam_reject_score, type: Float, default: 15.0
+
+      # @!attribute [rw] virus_scan
+      #   @return [Boolean] show attachments to ClamAV; a message with a virus is refused
+      field :virus_scan, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] dkim_selector
+      #   @return [String] selector the DKIM keys are published under
+      field :dkim_selector, type: String, default: 'mail'
+
+      # @!attribute [rw] dkim_keys
+      #   @return [Hash{String => String}] domain => private key (PEM) its
+      #     mail is signed with; see {#generate_dkim_keys}. Keys as in {.hash_key}.
+      field :dkim_keys, type: Hash, default: {}
+
+      # @!attribute [rw] ssl_cert
+      #   @return [CloudModel::Certificate, nil] certificate of {#effective_hostname}
+      belongs_to :ssl_cert, class_name: 'CloudModel::Certificate', optional: true
+
+      # Guest OS versions that ship Dovecot 2.4.
+      OS_VERSIONS = %w[debian-13].freeze
+
+      # The mailboxes; meant to be a data volume.
+      VMAIL_DIR = '/var/vmail'.freeze
+      # The system user that owns every mailbox.
+      VMAIL_USER = 'vmail'.freeze
+      VMAIL_UID = 5000
+      # Certificate and key Postfix and Dovecot both read.
+      TLS_DIR = '/etc/mail/tls'.freeze
+      CERT_PATH = "#{TLS_DIR}/mail.crt".freeze
+      KEY_PATH = "#{TLS_DIR}/mail.key".freeze
+      # A password field no password fits (an empty one would fit the empty password).
+      NO_PASSWORD = '{CRYPT}*'.freeze
+
+      PBKDF2_ROUNDS = 100_000
+
+      # Where rspamd reads the DKIM keys from.
+      DKIM_DIR = '/var/lib/rspamd/dkim'.freeze
+      # Port rspamd takes mail from Postfix on (milter), on localhost.
+      MILTER_PORT = 11332
+      DKIM_KEY_BITS = 2048
+
+      SMTP_PORT = 25
+      SUBMISSION_PORT = 587
+      SUBMISSIONS_PORT = 465
+      IMAPS_PORT = 993
+
+      # A domain or an address as they may appear in a configuration file:
+      # no blanks, no characters with a meaning in a Postfix table, a
+      # Dovecot passwd-file or a path.
+      DOMAIN_FORMAT = /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\z/
+      LOCAL_PART_FORMAT = /\A[a-z0-9](?:[a-z0-9._+-]*[a-z0-9_+-])?\z/
+      RELAY_HOST_FORMAT = /\A\[?[a-zA-Z0-9.-]+\]?(?::\d{1,5})?\z/
+
+      before_validation :normalize_lists
+
+      validates :hostname, format: { with: DOMAIN_FORMAT }, allow_blank: true
+      validates :oauth2_introspection_url, format: { with: %r{\Ahttps?://[^\s"\\{}#]+\z} }, allow_blank: true
+      validates :oauth2_username_attribute, format: { with: /\A[A-Za-z0-9_.-]+\z/ }
+      validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
+      validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
+      validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
+      validates :spam_junk_score, numericality: { greater_than: 0 }
+      validates :spam_reject_score, numericality: { greater_than: 0 }
+      validate :reject_score_must_be_above_junk_score
+      validate :virus_scan_needs_the_filter
+      validate :domains_must_be_domains
+      validate :mailboxes_must_be_addresses_of_the_domains
+      validate :aliases_must_lead_somewhere
+      validate :password_hashes_must_belong_to_mailboxes
+      validate :guest_os_must_ship_dovecot_2_4
+      validate :guest_must_have_a_hostname
+
+      def kind
+        :mail
+      end
+
+      def components_needed
+        needed = [:postfix, :dovecot]
+        needed << :rspamd if spam_filter
+        needed << :clamav if spam_filter && virus_scan
+        (needed + super).uniq
+      end
+
+      # The world delivers to port 25 and clients come from anywhere; every
+      # port but 25 wants a login over TLS.
+      def allow_public_service?
+        true
+      end
+
+      def used_ports
+        [[SMTP_PORT, :tcp], [SUBMISSIONS_PORT, :tcp], [SUBMISSION_PORT, :tcp], [IMAPS_PORT, :tcp]]
+      end
+
+      # @return [String, nil] the name the server goes by
+      def effective_hostname
+        hostname.presence || guest&.external_hostname.presence
+      end
+
+      # @return [Boolean] whether clients can log in with an OAuth 2 token
+      def oauth2?
+        oauth2_introspection_url.present?
+      end
+
+      # @return [String] the address postmaster notices are sent from
+      def postmaster_address
+        "postmaster@#{domains.first || effective_hostname}"
+      end
+
+      # @param value [String] domains separated by lines, commas or spaces
+      def domains_string= value
+        self.domains = value.to_s.split(/[\s,]+/)
+      end
+
+      # @return [String] the domains, one per line
+      def domains_string
+        Array(domains).join("\n")
+      end
+
+      # @param value [String] addresses separated by lines, commas or spaces
+      def mailboxes_string= value
+        self.mailboxes = value.to_s.split(/[\s,]+/)
+      end
+
+      # @return [String] the mailboxes, one per line
+      def mailboxes_string
+        Array(mailboxes).join("\n")
+      end
+
+      # MongoDB takes no dot in a key of a hash: the keys of
+      # {#password_hashes} are written with `%2E` in its place.
+      # @return [String]
+      def self.hash_key address
+        address.to_s.strip.downcase.gsub('.', '%2E')
+      end
+
+      # Sets or, with a blank password, removes the password of a mailbox.
+      # The password itself is not kept: what is stored is a salted
+      # PBKDF2 hash in Dovecot's notation.
+      # @param address [String] one of {#mailboxes}
+      # @param password [String, nil]
+      def set_password address, password
+        key = self.class.hash_key(address)
+        hashes = password_hashes.to_h.dup
+        if password.blank?
+          hashes.delete key
+        else
+          salt = SecureRandom.hex(16)
+          digest = OpenSSL::PKCS5.pbkdf2_hmac_sha1(password.to_s, salt, PBKDF2_ROUNDS, 20).unpack1('H*')
+          hashes[key] = "{PBKDF2}$1$#{salt}$#{PBKDF2_ROUNDS}$#{digest}"
+        end
+        self.password_hashes = hashes
+      end
+
+      # Makes the DKIM key of every domain that has none; existing keys are
+      # kept, so that the published records stay right.
+      # @return [Boolean] whether a key was made
+      def generate_dkim_keys
+        keys = dkim_keys.to_h.dup
+        missing = domains.reject { |domain| keys[self.class.hash_key(domain)].present? }
+        missing.each { |domain| keys[self.class.hash_key(domain)] = OpenSSL::PKey::RSA.generate(DKIM_KEY_BITS).to_pem }
+        self.dkim_keys = keys
+        missing.any?
+      end
+
+      # @return [String, nil] the private DKIM key of a domain (PEM)
+      def dkim_key domain
+        dkim_keys.to_h[self.class.hash_key(domain)].presence
+      end
+
+      # @return [String, nil] what the DKIM record of a domain has to say
+      def dkim_record_value domain
+        key = dkim_key(domain) or return nil
+        public_key = Base64.strict_encode64(OpenSSL::PKey::RSA.new(key).public_key.to_der)
+        "v=DKIM1; k=rsa; p=#{public_key}"
+      end
+
+      # What the DNS of the domains has to say before the world accepts
+      # their mail. SPF names this server as the only sender; DMARC asks
+      # receivers to treat what fails as junk and to report to the postmaster.
+      # @return [Array<Hash>] `:name`, `:type`, `:value`
+      def dns_records
+        domains.flat_map do |domain|
+          records = [
+            { name: domain, type: 'MX', value: "10 #{effective_hostname}." },
+            { name: domain, type: 'TXT', value: 'v=spf1 mx -all' }
+          ]
+          if spam_filter && (value = dkim_record_value(domain))
+            records << { name: "#{dkim_selector}._domainkey.#{domain}", type: 'TXT', value: value }
+          end
+          records << { name: "_dmarc.#{domain}", type: 'TXT', value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@#{domain}" }
+        end
+      end
+
+      # @return [String] the password field of a mailbox in Dovecot's user file
+      def password_field address
+        hash = password_hashes.to_h[self.class.hash_key(address)].to_s
+        hash.match?(/\A\{[A-Z0-9.-]+\}[^\s:]+\z/) ? hash : NO_PASSWORD
+      end
+
+      # @return [String] the home directory of a mailbox
+      def mailbox_home address
+        local, domain = address.split('@', 2)
+        "#{VMAIL_DIR}/#{domain}/#{local}"
+      end
+
+      # @return [Hash{String => Array<String>}] alias => where its mail goes
+      def alias_targets
+        aliases.to_s.lines.map(&:strip).reject { |line| line.blank? || line.start_with?('#') }.to_h do |line|
+          address, targets = line.split(/[\s:,]+/, 2)
+          [address.to_s.downcase, targets.to_s.split(/[\s,]+/).map(&:downcase).reject(&:blank?)]
+        end
+      end
+
+      # Who may send under which address: a mailbox under its own, and under
+      # every alias that leads to it (directly or over other aliases).
+      # @return [Hash{String => Array<String>}] sender address => mailboxes
+      def sender_logins
+        logins = mailboxes.to_h { |mailbox| [mailbox, [mailbox]] }
+        alias_targets.each_key do |address|
+          owners = resolve_alias(address) & mailboxes
+          logins[address] = (Array(logins[address]) + owners).uniq if owners.any?
+        end
+        logins
+      end
+
+      def stop_timeout
+        30
+      end
+
+      def ready?
+        monitoring_tcp_open?(guest.private_address, IMAPS_PORT) && monitoring_tcp_open?(guest.private_address, SMTP_PORT)
+      end
+
+      # Both daemons are probed from where the monitoring runs: the IMAP and
+      # the SMTP port answer or they do not.
+      def service_status
+        closed = { imap: IMAPS_PORT, smtp: SMTP_PORT }.reject { |_, port| monitoring_tcp_open?(guest.private_address, port) }
+        return { healthy: true } if closed.empty?
+
+        { key: :not_reachable, error: "No answer on #{closed.map { |name, port| "#{name} (#{port})" }.join(' and ')}", severity: :critical }
+      rescue Exception => e
+        { key: :not_reachable, error: "#{e.class}\n\n#{e}", severity: :critical }
+      end
+
+      # Puts a renewed certificate in place and has both daemons read it.
+      def update_crt(options = {})
+        return unless ssl_cert
+
+        puts "  - Updating mail cert #{ssl_cert.name} on guest #{guest.name}" if options[:debug]
+        lxc = guest.current_lxd_container.name
+        guest.host.exec!("echo #{ssl_cert.crt.to_s.shellescape} | #{guest.host.lxc_bin} file push - #{lxc.shellescape}#{CERT_PATH}", "Failed to copy crt")
+        guest.host.exec!("#{guest.host.lxc_bin} exec #{lxc.shellescape} -- sh -c 'systemctl reload dovecot && systemctl reload postfix'", "Failed to reload the mail services")
+      end
+
+      private
+
+      # Where an alias ends up, following aliases of aliases; a loop ends
+      # where it closes.
+      def resolve_alias address, seen = []
+        return [] if seen.include?(address)
+
+        alias_targets.fetch(address, []).flat_map do |target|
+          alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
+        end.uniq
+      end
+
+      def normalize_lists
+        self.domains = Array(domains).flat_map { |entry| entry.to_s.split(/[\s,]+/) }.map { |entry| entry.strip.downcase }.reject(&:blank?).uniq
+        self.mailboxes = Array(mailboxes).flat_map { |entry| entry.to_s.split(/[\s,]+/) }.map { |entry| entry.strip.downcase }.reject(&:blank?).uniq
+        self.hostname = hostname.to_s.strip.downcase.presence
+      end
+
+      def address? address
+        local, domain = address.to_s.split('@', 2)
+        address.to_s.count('@') == 1 && local.to_s.match?(LOCAL_PART_FORMAT) && domain.to_s.match?(DOMAIN_FORMAT)
+      end
+
+      def domains_must_be_domains
+        bad = domains.reject { |domain| domain.match?(DOMAIN_FORMAT) }
+        errors.add :domains, :invalid_domains, names: bad.join(', ') if bad.any?
+      end
+
+      def mailboxes_must_be_addresses_of_the_domains
+        bad = mailboxes.reject { |mailbox| address?(mailbox) }
+        errors.add :mailboxes, :invalid_addresses, names: bad.join(', ') if bad.any?
+        foreign = (mailboxes - bad).reject { |mailbox| domains.include?(mailbox.split('@', 2).last) }
+        errors.add :mailboxes, :foreign_domain, names: foreign.join(', ') if foreign.any?
+      end
+
+      def aliases_must_lead_somewhere
+        targets = alias_targets
+        bad = targets.reject { |address, list| address?(address) && list.any? && list.all? { |target| address?(target) } }.keys
+        errors.add :aliases, :invalid_addresses, names: bad.join(', ') if bad.any?
+        foreign = (targets.keys - bad).reject { |address| domains.include?(address.split('@', 2).last) }
+        errors.add :aliases, :foreign_domain, names: foreign.join(', ') if foreign.any?
+        doubled = targets.keys & mailboxes
+        errors.add :aliases, :is_a_mailbox, names: doubled.join(', ') if doubled.any?
+      end
+
+      def password_hashes_must_belong_to_mailboxes
+        keys = mailboxes.map { |mailbox| self.class.hash_key(mailbox) }
+        unknown = password_hashes.to_h.keys - keys
+        errors.add :password_hashes, :unknown_mailbox, names: unknown.map { |key| key.gsub('%2E', '.') }.join(', ') if unknown.any?
+      end
+
+      def reject_score_must_be_above_junk_score
+        return unless spam_junk_score.to_f.positive? && spam_reject_score.to_f.positive?
+        errors.add :spam_reject_score, :greater_than, count: spam_junk_score if spam_reject_score.to_f <= spam_junk_score.to_f
+      end
+
+      def virus_scan_needs_the_filter
+        errors.add :virus_scan, :needs_spam_filter if virus_scan && !spam_filter
+      end
+
+      def guest_os_must_ship_dovecot_2_4
+        os = guest&.os_version
+        return if os.blank? || OS_VERSIONS.include?(CloudModel::ComponentPlatforms.os_key(os))
+
+        errors.add :base, :mail_needs_dovecot_2_4, os: os, oses: OS_VERSIONS.join(', ')
+      end
+
+      def guest_must_have_a_hostname
+        return unless guest
+        errors.add :hostname, :blank if effective_hostname.blank?
+      end
+    end
+  end
+end

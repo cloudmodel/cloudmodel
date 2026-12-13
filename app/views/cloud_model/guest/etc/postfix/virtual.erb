@@ -1,0 +1,4 @@
+# Alias and where its mail goes.
+<% model.alias_targets.each do |address, targets| -%>
+<%= address %> <%= targets.join(', ') %>
+<% end -%>

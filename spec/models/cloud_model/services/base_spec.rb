@@ -28,6 +28,7 @@ describe CloudModel::Services::Base do
         fleet: CloudModel::Services::Fleet,
         ollama: CloudModel::Services::Ollama,
         open_webui: CloudModel::Services::OpenWebui,
+        mail: CloudModel::Services::Mail,
         fuseki: CloudModel::Services::Fuseki,
         jitsi: CloudModel::Services::Jitsi,
         solr: CloudModel::Services::Solr,

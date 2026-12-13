@@ -1,0 +1,9 @@
+# Written by the deploy. From which score a message is refused, marked as
+# junk ("X-Spam: Yes", filed into Junk by Dovecot) or made to wait once.
+reject = <%= model.spam_reject_score.to_f %>;
+add_header = <%= model.spam_junk_score.to_f %>;
+<% if model.greylisting -%>
+greylist = <%= [model.spam_junk_score.to_f - 2, 1].max %>;
+<% else -%>
+greylist = null;
+<% end -%>

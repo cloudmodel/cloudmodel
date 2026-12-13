@@ -1,0 +1,11 @@
+# Written by the deploy. Mail of logged-in clients is signed with the key
+# of the domain it is from; a domain without a key file is not signed.
+enabled = true;
+selector = "<%= model.dkim_selector %>";
+path = "<%= CloudModel::Services::Mail::DKIM_DIR %>/$domain.key";
+sign_authenticated = true;
+sign_local = true;
+use_domain = "header";
+use_esld = false;
+allow_username_mismatch = true;
+allow_hdrfrom_mismatch = false;

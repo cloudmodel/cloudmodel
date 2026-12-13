@@ -1,0 +1,4 @@
+# Sender address and the mailboxes that may send under it.
+<% model.sender_logins.each do |address, logins| -%>
+<%= address %> <%= logins.join(', ') %>
+<% end -%>

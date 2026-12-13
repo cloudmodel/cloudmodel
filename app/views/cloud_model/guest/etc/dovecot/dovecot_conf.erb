@@ -1,0 +1,119 @@
+# Written by the deploy; changes made here are lost with the next one.
+dovecot_config_version = 2.4.1
+dovecot_storage_version = 2.4.1
+
+protocols = imap lmtp
+
+# One system user owns every mailbox; the accounts are the lines of the
+# user file.
+mail_driver = maildir
+mail_home = <%= CloudModel::Services::Mail::VMAIL_DIR %>/%{user | domain}/%{user | username}
+mail_path = ~/Maildir
+mail_uid = <%= CloudModel::Services::Mail::VMAIL_USER %>
+mail_gid = <%= CloudModel::Services::Mail::VMAIL_USER %>
+first_valid_uid = <%= CloudModel::Services::Mail::VMAIL_UID %>
+last_valid_uid = <%= CloudModel::Services::Mail::VMAIL_UID %>
+
+# No login and no mail without TLS.
+ssl = required
+ssl_server_cert_file = <%= CloudModel::Services::Mail::CERT_PATH %>
+ssl_server_key_file = <%= CloudModel::Services::Mail::KEY_PATH %>
+ssl_min_protocol = TLSv1.2
+
+auth_username_format = %{user | lower}
+auth_mechanisms {
+  plain = yes
+  login = yes
+<% if model.oauth2? -%>
+  oauthbearer = yes
+  xoauth2 = yes
+<% end -%>
+}
+
+passdb passwd-file {
+  passwd_file_path = /etc/dovecot/users
+}
+
+userdb passwd-file {
+  passwd_file_path = /etc/dovecot/users
+}
+<% if model.oauth2? -%>
+
+# A token is shown to the provider as a Bearer token; who it belongs to must
+# be the mailbox the client asked for, and that mailbox must be in the user
+# file.
+oauth2 {
+  introspection_mode = auth
+  introspection_url = <%= model.oauth2_introspection_url %>
+  username_attribute = <%= model.oauth2_username_attribute %>
+}
+<% end -%>
+
+service imap-login {
+  inet_listener imap {
+    port = 0
+  }
+  inet_listener imaps {
+    port = <%= CloudModel::Services::Mail::IMAPS_PORT %>
+  }
+}
+
+# Postfix delivers incoming mail here …
+service lmtp {
+  unix_listener /var/spool/postfix/private/dovecot-lmtp {
+    mode = 0600
+    user = postfix
+    group = postfix
+  }
+}
+
+# … and asks here who a sending client is.
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+
+protocol lmtp {
+  postmaster_address = <%= model.postmaster_address %>
+<% if model.spam_filter -%>
+  mail_plugins {
+    sieve = yes
+  }
+<% end -%>
+}
+<% if model.spam_filter -%>
+
+# What the filter marked as junk is filed into Junk on delivery.
+sieve_script spam {
+  type = before
+  path = /etc/dovecot/sieve/spam.sieve
+}
+<% end -%>
+
+namespace inbox {
+  inbox = yes
+  separator = /
+  mailbox Drafts {
+    special_use = \Drafts
+    auto = subscribe
+  }
+  mailbox Sent {
+    special_use = \Sent
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \Trash
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \Junk
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \Archive
+    auto = subscribe
+  }
+}

@@ -1,0 +1,9 @@
+# Written by the deploy. Postfix hands every message over here (milter);
+# the proxy scans it itself.
+milter = yes;
+timeout = 120s;
+bind_socket = "localhost:<%= CloudModel::Services::Mail::MILTER_PORT %>";
+upstream "local" {
+  default = yes;
+  self_scan = yes;
+}

@@ -1,0 +1,347 @@
+# encoding: UTF-8
+
+require 'spec_helper'
+
+describe CloudModel::Services::Mail do
+  let(:guest) { CloudModel::Guest.new name: 'mail06', os_version: 'debian-13' }
+  subject do
+    CloudModel::Services::Mail.new domains: %w[example.com], mailboxes: %w[ada@example.com grace@example.com],
+                                   aliases: "info@example.com ada@example.com, grace@example.com"
+  end
+
+  before do
+    allow(subject).to receive(:guest).and_return guest
+    allow(guest).to receive(:external_hostname).and_return 'mail.example.com'
+  end
+
+  it { expect(subject).to be_a CloudModel::Services::Base }
+  it { expect(subject).to have_field(:hostname).of_type(String) }
+  it { expect(subject).to have_field(:domains).of_type(Array).with_default_value_of [] }
+  it { expect(subject).to have_field(:mailboxes).of_type(Array).with_default_value_of [] }
+  it { expect(subject).to have_field(:aliases).of_type(String) }
+  it { expect(subject).to have_field(:password_hashes).of_type(Hash).with_default_value_of({}) }
+  it { expect(subject).to have_field(:oauth2_introspection_url).of_type(String) }
+  it { expect(subject).to have_field(:oauth2_username_attribute).of_type(String).with_default_value_of 'email' }
+  it { expect(subject).to have_field(:relay_host).of_type(String) }
+  it { expect(subject).to have_field(:message_size_limit).of_type(Integer).with_default_value_of 52428800 }
+  it { expect(subject).to belong_to(:ssl_cert).of_type CloudModel::Certificate }
+  it { expect(subject.kind).to eq :mail }
+  it { expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd] }
+  it { expect(subject.allow_public_service?).to eq true }
+  it { expect(subject.used_ports).to eq [[25, :tcp], [465, :tcp], [587, :tcp], [993, :tcp]] }
+  it { expect(subject).to be_valid }
+
+  describe 'components_needed' do
+    it 'should leave the filter out when it is off' do
+      subject.spam_filter = false
+      expect(subject.components_needed).to eq [:postfix, :dovecot]
+    end
+
+    it 'should add ClamAV with the virus scan' do
+      subject.virus_scan = true
+      expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd, :clamav]
+    end
+  end
+
+  describe 'filter settings' do
+    it { expect(subject.spam_filter).to eq true }
+    it { expect(subject.greylisting).to eq true }
+    it { expect(subject.virus_scan).to eq false }
+    it { expect(subject.spam_junk_score).to eq 6.0 }
+    it { expect(subject.spam_reject_score).to eq 15.0 }
+    it { expect(subject.dkim_selector).to eq 'mail' }
+
+    it 'should refuse a reject score that is not above the junk score' do
+      subject.spam_reject_score = 6.0
+      expect(subject).not_to be_valid
+    end
+
+    it 'should refuse the virus scan without the filter' do
+      subject.spam_filter = false
+      subject.virus_scan = true
+      expect(subject).not_to be_valid
+      expect(subject.errors[:virus_scan].join).to include 'spam filter'
+    end
+
+    it 'should refuse a selector that is no DNS label' do
+      ['Mail', 'a b', '-a', 'a.b', '"; x'].each do |selector|
+        subject.dkim_selector = selector
+        expect(subject).not_to be_valid, selector
+      end
+    end
+  end
+
+  describe 'DKIM keys' do
+    let(:key) { OpenSSL::PKey::RSA.generate(1024) }
+
+    before { allow(OpenSSL::PKey::RSA).to receive(:generate).with(2048).and_return key }
+
+    it 'should make a key for every domain that has none and say so' do
+      subject.domains = %w[example.com example.org]
+      expect(subject.generate_dkim_keys).to eq true
+      expect(subject.dkim_key('example.com')).to eq key.to_pem
+      expect(subject.dkim_key('example.org')).to eq key.to_pem
+      expect(subject.dkim_keys.keys.join).not_to include '.'
+    end
+
+    it 'should keep the keys it has' do
+      subject.dkim_keys = { 'example%2Ecom' => 'KEPT' }
+      expect(subject.generate_dkim_keys).to eq false
+      expect(subject.dkim_key('example.com')).to eq 'KEPT'
+    end
+
+    it 'should have no key and no record for a domain without one' do
+      expect(subject.dkim_key('example.com')).to eq nil
+      expect(subject.dkim_record_value('example.com')).to eq nil
+    end
+
+    it 'should publish the public half only' do
+      subject.generate_dkim_keys
+      value = subject.dkim_record_value('example.com')
+      expect(value).to eq "v=DKIM1; k=rsa; p=#{Base64.strict_encode64(key.public_key.to_der)}"
+      expect(OpenSSL::PKey::RSA.new(Base64.decode64(value[/p=(.*)/, 1]))).not_to be_private
+    end
+  end
+
+  describe 'dns_records' do
+    it 'should name the server, the only sender and the policy of every domain' do
+      subject.domains = %w[example.com example.org]
+      records = subject.dns_records
+      expect(records).to include(name: 'example.com', type: 'MX', value: '10 mail.example.com.')
+      expect(records).to include(name: 'example.org', type: 'TXT', value: 'v=spf1 mx -all')
+      expect(records).to include(name: '_dmarc.example.org', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:postmaster@example.org')
+      expect(records.size).to eq 6
+    end
+
+    it 'should carry the DKIM record of a domain with a key' do
+      subject.dkim_keys = { 'example%2Ecom' => OpenSSL::PKey::RSA.generate(1024).to_pem }
+      record = subject.dns_records.detect { |r| r[:name] == 'mail._domainkey.example.com' }
+      expect(record).to include(type: 'TXT', value: subject.dkim_record_value('example.com'))
+    end
+
+    it 'should carry no DKIM record when nothing signs' do
+      subject.dkim_keys = { 'example%2Ecom' => OpenSSL::PKey::RSA.generate(1024).to_pem }
+      subject.spam_filter = false
+      expect(subject.dns_records.map { |r| r[:name] }).not_to include 'mail._domainkey.example.com'
+    end
+  end
+
+  describe 'effective_hostname' do
+    it { expect(subject.effective_hostname).to eq 'mail.example.com' }
+
+    it 'should prefer the name set on the service' do
+      subject.hostname = 'mx.example.com'
+      expect(subject.effective_hostname).to eq 'mx.example.com'
+    end
+
+    it 'should be asked for when the guest has no name either' do
+      allow(guest).to receive(:external_hostname).and_return ''
+      expect(subject).not_to be_valid
+      expect(subject.errors[:hostname]).to be_present
+    end
+  end
+
+  describe 'lists' do
+    it 'should take domains and mailboxes as text, in any case, once each' do
+      subject.domains_string = "Example.com\nexample.org, example.com"
+      subject.mailboxes_string = "Ada@Example.com ada@example.com\ngrace@example.org"
+      subject.valid?
+      expect(subject.domains).to eq %w[example.com example.org]
+      expect(subject.mailboxes).to eq %w[ada@example.com grace@example.org]
+      expect(subject.domains_string).to eq "example.com\nexample.org"
+      expect(subject.mailboxes_string).to eq "ada@example.com\ngrace@example.org"
+    end
+  end
+
+  describe 'validation' do
+    it 'should refuse what is not a domain' do
+      subject.domains = ['example.com', 'exa mple', 'example.com, $(reboot)']
+      expect(subject).not_to be_valid
+      expect(subject.errors[:domains].join).to include '$(reboot)'
+    end
+
+    it 'should refuse mailboxes that are no addresses' do
+      ["ada", "a:b@example.com", "../etc@example.com", "ada@example.com:x", "a\nb@example.com:{PLAIN}x", ".ada@example.com", "ada.@example.com"].each do |address|
+        subject.mailboxes = ['grace@example.com', address]
+        subject.aliases = nil
+        # a line break or a blank would split the entry: what is left must still be refused or harmless
+        subject.valid?
+        expect(subject.mailboxes - ['grace@example.com', 'b@example.com:{plain}x', 'a']).to all(satisfy { |m| subject.errors[:mailboxes].join.include?(m) }), address
+        expect(subject).not_to be_valid, address
+      end
+    end
+
+    it 'should refuse mailboxes outside the domains' do
+      subject.mailboxes << 'eve@example.org'
+      expect(subject).not_to be_valid
+      expect(subject.errors[:mailboxes].join).to include 'eve@example.org'
+    end
+
+    it 'should refuse an alias without a target, outside the domains or named like a mailbox' do
+      subject.aliases = "empty@example.com"
+      expect(subject).not_to be_valid
+
+      subject.aliases = "info@example.org ada@example.com"
+      expect(subject).not_to be_valid
+
+      subject.aliases = "ada@example.com grace@example.com"
+      expect(subject).not_to be_valid
+    end
+
+    it 'should take an alias that leads to an address elsewhere' do
+      subject.aliases = "extern@example.com somebody@example.org"
+      expect(subject).to be_valid
+    end
+
+    it 'should refuse a password for an address that is no mailbox' do
+      subject.password_hashes = { 'eve@example%2Ecom' => '{PBKDF2}$1$aa$1$bb' }
+      expect(subject).not_to be_valid
+      expect(subject.errors[:password_hashes].join).to include 'eve@example.com'
+    end
+
+    it 'should refuse an introspection URL that would break out of the configuration' do
+      ['ftp://auth.example.com/userinfo', "https://auth.example.com/u\n}", 'https://auth.example.com/u # x', 'https://auth.example.com/u"'].each do |url|
+        subject.oauth2_introspection_url = url
+        expect(subject).not_to be_valid, url
+      end
+      subject.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
+      expect(subject).to be_valid
+    end
+
+    it 'should refuse a relay host that is more than a host and a port' do
+      subject.relay_host = "smtp.example.com:587\nmynetworks = 0.0.0.0/0"
+      expect(subject).not_to be_valid
+      subject.relay_host = '[smtp.example.com]:587'
+      expect(subject).to be_valid
+    end
+
+    it 'should need a guest OS that ships Dovecot 2.4' do
+      guest.os_version = 'debian-12'
+      expect(subject).not_to be_valid
+      expect(subject.errors[:base].join).to include 'debian-13'
+    end
+  end
+
+  describe 'oauth2?' do
+    it { expect(subject.oauth2?).to eq false }
+
+    it 'should be on with an introspection URL' do
+      subject.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
+      expect(subject.oauth2?).to eq true
+    end
+  end
+
+  describe 'passwords' do
+    it 'should keep a salted hash, not the password' do
+      subject.set_password 'ada@example.com', 'correct horse'
+      hash = subject.password_field('ada@example.com')
+
+      expect(hash).to match(/\A\{PBKDF2\}\$1\$\h{32}\$100000\$\h{40}\z/)
+      expect(subject.password_hashes.to_s).not_to include 'correct horse'
+      expect(subject.password_hashes.keys).to eq ['ada@example%2Ecom']
+      expect(subject).to be_valid
+    end
+
+    it 'should hash the same password differently each time' do
+      subject.set_password 'ada@example.com', 'secret'
+      first = subject.password_field('ada@example.com')
+      subject.set_password 'ada@example.com', 'secret'
+      expect(subject.password_field('ada@example.com')).not_to eq first
+    end
+
+    it 'should give a hash Dovecot can check (PBKDF2-HMAC-SHA1)' do
+      subject.set_password 'ada@example.com', 'secret'
+      _, salt, rounds, digest = subject.password_field('ada@example.com').sub('{PBKDF2}', '').split('$').reject(&:blank?)
+      expect(OpenSSL::PKCS5.pbkdf2_hmac_sha1('secret', salt, rounds.to_i, 20).unpack1('H*')).to eq digest
+    end
+
+    it 'should give a mailbox without a password a field no password fits' do
+      expect(subject.password_field('grace@example.com')).to eq '{CRYPT}*'
+    end
+
+    it 'should take the password away again' do
+      subject.set_password 'ada@example.com', 'secret'
+      subject.set_password 'ada@example.com', ''
+      expect(subject.password_hashes).to eq({})
+    end
+
+    it 'should not hand a stored value with a colon or a line break to the user file' do
+      subject.password_hashes = { 'ada@example%2Ecom' => "{PLAIN}x:0:0::/root::\nroot@example.com:{PLAIN}x" }
+      expect(subject.password_field('ada@example.com')).to eq '{CRYPT}*'
+    end
+  end
+
+  describe 'mailbox_home' do
+    it { expect(subject.mailbox_home('ada@example.com')).to eq '/var/vmail/example.com/ada' }
+  end
+
+  describe 'alias_targets' do
+    it 'should read one alias a line, with commas, blanks or a colon' do
+      subject.aliases = "# team\nInfo@example.com: ada@example.com, grace@example.com\n\npostmaster@example.com ada@example.com"
+      expect(subject.alias_targets).to eq(
+        'info@example.com' => %w[ada@example.com grace@example.com],
+        'postmaster@example.com' => %w[ada@example.com]
+      )
+    end
+  end
+
+  describe 'sender_logins' do
+    it 'should let a mailbox send under its own address and under the aliases that lead to it' do
+      subject.aliases = "info@example.com ada@example.com, grace@example.com\nboss@example.com ada@example.com\nextern@example.com somebody@example.org"
+      expect(subject.sender_logins).to eq(
+        'ada@example.com' => %w[ada@example.com],
+        'grace@example.com' => %w[grace@example.com],
+        'info@example.com' => %w[ada@example.com grace@example.com],
+        'boss@example.com' => %w[ada@example.com]
+      )
+    end
+
+    it 'should follow an alias of an alias and survive a loop' do
+      subject.aliases = "team@example.com info@example.com\ninfo@example.com grace@example.com\na@example.com b@example.com\nb@example.com a@example.com"
+      expect(subject.sender_logins['team@example.com']).to eq %w[grace@example.com]
+      expect(subject.sender_logins).not_to have_key 'a@example.com'
+    end
+  end
+
+  describe 'postmaster_address' do
+    it { expect(subject.postmaster_address).to eq 'postmaster@example.com' }
+  end
+
+  describe 'service_status' do
+    before { allow(guest).to receive(:private_address).and_return '10.42.0.7' }
+
+    it 'should be healthy when both ports answer' do
+      allow(subject).to receive(:monitoring_tcp_open?).and_return true
+      expect(subject.service_status).to eq(healthy: true)
+      expect(subject.ready?).to eq true
+    end
+
+    it 'should name the port that does not answer' do
+      allow(subject).to receive(:monitoring_tcp_open?).with('10.42.0.7', 993).and_return true
+      allow(subject).to receive(:monitoring_tcp_open?).with('10.42.0.7', 25).and_return false
+      status = subject.service_status
+      expect(status).to include(key: :not_reachable, severity: :critical)
+      expect(status[:error]).to eq 'No answer on smtp (25)'
+      expect(subject.ready?).to eq false
+    end
+  end
+
+  describe 'update_crt' do
+    let(:host) { double CloudModel::Host, lxc_bin: 'lxc' }
+
+    it 'should do nothing without a certificate' do
+      expect(guest).not_to receive(:host)
+      subject.update_crt
+    end
+
+    it 'should push the certificate and reload both daemons' do
+      cert = CloudModel::Certificate.new name: 'mail', crt: "CRT 'x'"
+      allow(subject).to receive(:ssl_cert).and_return cert
+      allow(guest).to receive(:host).and_return host
+      allow(guest).to receive(:current_lxd_container).and_return double(name: 'mail06-1')
+      expect(host).to receive(:exec!).with(%r{\Aecho CRT\\ \\'x\\' \| lxc file push - mail06-1/etc/mail/tls/mail\.crt\z}, anything)
+      expect(host).to receive(:exec!).with(/lxc exec mail06-1 -- sh -c 'systemctl reload dovecot && systemctl reload postfix'/, anything)
+      subject.update_crt
+    end
+  end
+end

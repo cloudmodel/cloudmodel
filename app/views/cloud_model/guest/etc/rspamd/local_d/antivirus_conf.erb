@@ -1,0 +1,15 @@
+# Written by the deploy.
+<% if model.virus_scan -%>
+clamav {
+  type = "clamav";
+  symbol = "CLAM_VIRUS";
+  servers = "/run/clamav/clamd.ctl";
+  scan_mime_parts = true;
+  # a message with a virus is refused, whatever its score
+  action = "reject";
+  message = "Message refused: it carries a virus (${VIRUS})";
+  log_clean = false;
+}
+<% else -%>
+enabled = false;
+<% end -%>

@@ -1,0 +1,59 @@
+# Written by the deploy; changes made here are lost with the next one.
+compatibility_level = 3.6
+myhostname = <%= model.effective_hostname %>
+myorigin = $myhostname
+mydestination = localhost
+mynetworks = 127.0.0.0/8 [::1]/128
+inet_interfaces = all
+inet_protocols = all
+biff = no
+append_dot_mydomain = no
+smtpd_banner = $myhostname ESMTP
+message_size_limit = <%= model.message_size_limit.to_i %>
+mailbox_size_limit = 0
+recipient_delimiter = +
+disable_vrfy_command = yes
+smtpd_helo_required = yes
+<% if model.relay_host.present? -%>
+relayhost = <%= model.relay_host %>
+<% end -%>
+
+# The mailboxes are Dovecot's: mail for an address of the domains that is
+# neither a mailbox nor an alias is refused while the sender still waits.
+virtual_mailbox_domains = <%= model.domains.join(', ') %>
+virtual_mailbox_maps = hash:/etc/postfix/vmailbox
+virtual_alias_maps = hash:/etc/postfix/virtual
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+
+smtpd_tls_cert_file = <%= CloudModel::Services::Mail::CERT_PATH %>
+smtpd_tls_key_file = <%= CloudModel::Services::Mail::KEY_PATH %>
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_loglevel = 1
+smtp_tls_security_level = may
+smtp_tls_CApath = /etc/ssl/certs
+smtp_tls_loglevel = 1
+
+# Who a client is, Dovecot says. Logins are taken on the submission ports
+# only (master.cf), never on port 25.
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = no
+smtpd_sasl_security_options = noanonymous
+smtpd_sender_login_maps = hash:/etc/postfix/sender_login
+
+smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain
+<% if model.spam_filter -%>
+
+# Every message passes the filter (rspamd) before it is taken: checks for
+# what comes in, the DKIM signature for what logged-in clients send. When
+# the filter does not answer, mail still flows.
+smtpd_milters = inet:localhost:<%= CloudModel::Services::Mail::MILTER_PORT %>
+non_smtpd_milters = $smtpd_milters
+milter_protocol = 6
+milter_default_action = accept
+milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+<% end -%>

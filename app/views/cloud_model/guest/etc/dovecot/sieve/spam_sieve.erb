@@ -1,0 +1,8 @@
+# Written by the deploy. Runs before a user's own rules: what the filter
+# marked as junk goes into the Junk folder.
+require ["fileinto", "mailbox"];
+
+if header :is "X-Spam" "Yes" {
+  fileinto :create "Junk";
+  stop;
+}

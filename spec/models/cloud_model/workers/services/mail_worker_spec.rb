@@ -1,0 +1,148 @@
+# encoding: UTF-8
+
+require 'spec_helper'
+
+describe CloudModel::Workers::Services::MailWorker do
+  let(:host) { double CloudModel::Host }
+  let(:guest) { double CloudModel::Guest, host: host, deploy_path: '/var/lib/lxc/test/rootfs' }
+  let(:lxc) { double CloudModel::LxdContainer, guest: guest }
+  let(:model) { CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com], mailboxes: %w[ada@example.com] }
+  subject { CloudModel::Workers::Services::MailWorker.new lxc, model }
+
+  it { expect(subject).to be_a CloudModel::Workers::Services::BaseWorker }
+
+  describe 'write_config' do
+    before do
+      allow(subject).to receive(:comment_sub_step)
+      allow(subject).to receive(:chroot!)
+      allow(subject).to receive(:render_to_guest)
+      allow(subject).to receive(:upload_to_guest)
+      model.spam_filter = false
+    end
+
+    it 'should render the Dovecot configuration and keep the user file from everybody but Dovecot' do
+      locals = { guest: guest, model: model }
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/dovecot.conf', '/etc/dovecot/dovecot.conf', 0644, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/users', '/etc/dovecot/users', 0640, locals)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chown root:dovecot /etc/dovecot/users && chmod 640 /etc/dovecot/users', anything)
+      subject.write_config
+    end
+
+    it 'should render the Postfix configuration and compile its tables' do
+      locals = { guest: guest, model: model }
+      %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
+        expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/postfix/#{file}", "/etc/postfix/#{file}", 0644, locals)
+      end
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'cd /etc/postfix && postmap vmailbox virtual sender_login && (newaliases || true)', anything)
+      subject.write_config
+    end
+
+    it 'should hand the mailbox directory to its user' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/vmail && chown vmail:vmail /var/vmail && chmod 750 /var/vmail', anything)
+      subject.write_config
+    end
+
+    it 'should make a self-signed certificate when none is chosen, and only once' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{\Atest -s /etc/mail/tls/mail\.key \|\| openssl req -x509 .* -subj /CN\\=mail\.example\.com -addext subjectAltName\\=DNS:mail\.example\.com -keyout /etc/mail/tls/mail\.key -out /etc/mail/tls/mail\.crt\z}, anything)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chmod 600 /etc/mail/tls/mail.key && chmod 644 /etc/mail/tls/mail.crt', anything)
+      expect(subject).not_to receive(:upload_to_guest)
+      subject.write_config
+    end
+
+    it 'should put the chosen certificate with its chain in place and keep the key to root' do
+      allow(model).to receive(:ssl_cert).and_return CloudModel::Certificate.new(crt: 'CRT', ca: 'CA', key: 'KEY')
+      expect(subject).to receive(:upload_to_guest).with("CRT\nCA", '/etc/mail/tls/mail.crt', '0644')
+      expect(subject).to receive(:upload_to_guest).with('KEY', '/etc/mail/tls/mail.key', '0600')
+      expect(subject).not_to receive(:chroot!).with(anything, /openssl req/, anything)
+      subject.write_config
+    end
+
+    context 'with the filter' do
+      let(:key) { OpenSSL::PKey::RSA.generate(1024).to_pem }
+
+      before do
+        model.spam_filter = true
+        model.dkim_keys = { 'example%2Ecom' => key }
+        allow(model).to receive(:save).and_return true
+      end
+
+      it 'should render the rspamd settings' do
+        locals = { guest: guest, model: model }
+        %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf].each do |file|
+          expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/rspamd/local.d/#{file}", "/etc/rspamd/local.d/#{file}", 0644, locals)
+        end
+        subject.write_config
+      end
+
+      it 'should write the DKIM keys of the domains, and no others, for rspamd only' do
+        model.dkim_keys = { 'example%2Ecom' => key, 'gone%2Eexample' => 'OLD' }
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'rm -rf /var/lib/rspamd/dkim && mkdir -p /var/lib/rspamd/dkim', anything).ordered
+        expect(subject).to receive(:upload_to_guest).with(key, '/var/lib/rspamd/dkim/example.com.key', '0600').ordered
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chown -R _rspamd:_rspamd /var/lib/rspamd/dkim && chmod 700 /var/lib/rspamd/dkim', anything).ordered
+        expect(subject).not_to receive(:upload_to_guest).with('OLD', anything, anything)
+        subject.write_config
+      end
+
+      it 'should keep existing DKIM keys and not save' do
+        expect(model).not_to receive(:save)
+        subject.write_config
+        expect(model.dkim_key('example.com')).to eq key
+      end
+
+      it 'should make and store the key of a domain that has none' do
+        model.dkim_keys = {}
+        allow(OpenSSL::PKey::RSA).to receive(:generate).and_return OpenSSL::PKey::RSA.new(key)
+        expect(model).to receive(:save).and_return true
+        expect(subject).to receive(:upload_to_guest).with(key, '/var/lib/rspamd/dkim/example.com.key', '0600')
+        subject.write_config
+      end
+
+      it 'should not deploy keys it could not store' do
+        model.dkim_keys = {}
+        allow(OpenSSL::PKey::RSA).to receive(:generate).and_return OpenSSL::PKey::RSA.new(key)
+        allow(model).to receive(:save).and_return false
+        expect(subject).not_to receive(:upload_to_guest).with(key, anything, anything)
+        expect { subject.write_config }.to raise_error(/Could not store the generated DKIM keys/)
+      end
+
+      it 'should render and compile the junk rule' do
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/sieve/spam.sieve', '/etc/dovecot/sieve/spam.sieve', 0644, anything)
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'sievec /etc/dovecot/sieve/spam.sieve', anything)
+        subject.write_config
+      end
+    end
+
+    context 'without the filter' do
+      it 'should leave rspamd, DKIM keys and the junk rule alone' do
+        expect(subject).not_to receive(:render_to_guest).with(%r{rspamd|sieve}, anything, anything, anything)
+        expect(subject).not_to receive(:chroot!).with(anything, /rspamd|sievec/, anything)
+        expect(model).not_to receive(:generate_dkim_keys)
+        subject.write_config
+      end
+    end
+  end
+
+  describe 'units' do
+    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd] }
+
+    it 'should be the two daemons alone without the filter' do
+      model.spam_filter = false
+      expect(subject.units).to eq %w[dovecot postfix]
+    end
+
+    it 'should add ClamAV and its updater with the virus scan' do
+      model.virus_scan = true
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon]
+    end
+  end
+
+  describe 'auto_start' do
+    it 'should enable every unit of the service' do
+      allow(subject).to receive(:comment_sub_step)
+      %w[dovecot postfix redis-server rspamd].each do |unit|
+        expect(host).to receive(:exec).with("ln -sf /lib/systemd/system/#{unit}.service /var/lib/lxc/test/rootfs/etc/systemd/system/multi-user.target.wants/")
+      end
+      subject.auto_start
+    end
+  end
+end
