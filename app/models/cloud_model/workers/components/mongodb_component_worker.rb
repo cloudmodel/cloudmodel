@@ -11,9 +11,16 @@ module CloudModel
           @options[:component].try(:version) || "7.0"
         end
 
+        # The name the vendor publishes the release key under: by line up
+        # to 8 (server-8.0.asc), by major release from 9 on (server-9.asc).
+        def key_name
+          major = mongoversion.to_s.split('.').first
+          major.to_i >= 9 ? major : mongoversion
+        end
+
         def build build_path
           chroot! build_path, "apt-get install gnupg curl -y", "Failed to install key management"
-          chroot! build_path, "curl -fsSL https://www.mongodb.org/static/pgp/server-#{mongoversion}.asc | sudo gpg -o /usr/share/keyrings/mongodb-server-#{mongoversion}.gpg --dearmor", "Failed to add mongodb key"
+          chroot! build_path, "curl -fsSL https://pgp.mongodb.com/server-#{key_name}.asc | sudo gpg -o /usr/share/keyrings/mongodb-server-#{mongoversion}.gpg --dearmor", "Failed to add mongodb key"
 
           if @template.os_version =~ /ubuntu-/
             chroot! build_path, "echo 'deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-#{mongoversion}.gpg ] https://repo.mongodb.org/apt/ubuntu #{CloudModel.debian_short_name(@template.os_version)}/mongodb-org/#{mongoversion} multiverse' | sudo tee /etc/apt/sources.list.d/mongodb-org-#{mongoversion}.list", "Failed to add mongodb to list if repos"
