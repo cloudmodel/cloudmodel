@@ -580,6 +580,20 @@ de:
         mysql_passwd: Datenbankkennwort
         mysql_database: Datenbankname
         nextcloud_instanceid: Nextcloud-Instanz-ID
+        nextcloud_version: Nextcloud-Version
+        admin_user: Administrator
+        admin_passwd: Administratorkennwort
+        default_phone_region: Standardregion für Telefonnummern
+        apps: Apps aus dem App-Store
+        oidc_name: Name des Login-Anbieters
+        oidc_auto_discovery_url: OIDC-Discovery-URL
+        oidc_client_id: OIDC-Client-ID
+        oidc_client_secret: OIDC-Client-Secret
+        oidc_scopes: OIDC-Scopes
+        oidc_uid_claim: Claim mit dem Kontonamen
+        oidc_unique_uid: Kontonamen aus Claim und Anbieter bilden
+        oidc_auto_provision: Konten beim ersten Login anlegen
+        oidc_bearer: Zugriffstoken an API und WebDAV annehmen
       cloud_model/web_apps/roundcubemail_web_app:
         rcm_product_name: Produktname
         rcm_support_url: Support-URL

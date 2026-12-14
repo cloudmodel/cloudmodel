@@ -336,7 +336,10 @@ module CloudModel
 
             # TODO: Fetch/Config per location; For now it only supports one instance of WebApp per Guest
             if app_folder = web_app_class.app_folder
-              if fetch_command = web_app_class.fetch_app_command
+              # An app whose release depends on its settings (a version
+              # field) fetches per instance, the others per class.
+              fetch_command = web_app.respond_to?(:fetch_app_command) ? web_app.fetch_app_command : web_app_class.fetch_app_command
+              if fetch_command
                 comment_sub_step "Fetch #{web_app_class.app_name}"
                 chroot! @guest.deploy_path, fetch_command, "Failed to download #{web_app_class.app_name}"
               end

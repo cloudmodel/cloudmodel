@@ -1,0 +1,16 @@
+[Unit]
+Description=Nextcloud provisioning (database, release, configuration, apps, login provider)
+After=mariadb.service mysql.service network-online.target
+# The web server comes after: before the installation Nextcloud would offer
+# its setup page to whoever asks first.
+Before=nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=30min
+ExecStart=<%== CloudModel::WebApps::NextcloudWebApp::PROVISION_SCRIPT %>
+
+[Install]
+WantedBy=multi-user.target

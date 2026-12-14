@@ -1,0 +1,142 @@
+#!/bin/bash
+# Rendered by cloudmodel, do not edit on the guest. Run by
+# nextcloud_provision.service on every boot: database, release, installation
+# or upgrade, configuration, apps and login provider. Every step only changes
+# what differs, so an existing installation is taken over as it is.
+<%-
+  app = CloudModel::WebApps::NextcloudWebApp
+  hostnames = ([guest.external_hostname] + guest.external_alt_names.to_a).map(&:to_s).reject(&:blank?).uniq
+  base_uri = web_location.base_uri.to_s.chomp('/')
+  local_db = %w[localhost 127.0.0.1].include?(model.mysql_host.to_s)
+-%>
+set -euo pipefail
+
+live=<%== app::LIVE_DIR.shellescape %>
+release=<%== app.app_folder.shellescape %>
+wanted=<%== model.nextcloud_version.to_s.shellescape %>
+
+occ() { runuser -u <%== app::WEB_USER %> -- php -d apc.enable_cli=1 -d memory_limit=512M "$live/occ" --no-interaction "$@"; }
+version_of() { php -r 'include $argv[1]; echo $OC_VersionString;' "$1/version.php" 2>/dev/null || true; }
+# Output is taken into a variable first: with pipefail a grep that stops
+# reading early would make a found line look like a failure.
+installed() { local status; [ -f "$live/config/config.php" ] && status=$(occ status --output=json 2>/dev/null) && [[ "$status" == *'"installed":true'* ]]; }
+set_system() { occ config:system:set "$@" >/dev/null; }
+
+<%- if local_db -%>
+# Database and its user. The server of the guest: wait for it, root comes in
+# through the socket.
+for i in $(seq 1 60); do
+  if mysqladmin ping >/dev/null 2>&1; then break; fi
+  if [ "$i" = 60 ]; then echo "the database server did not come up, giving up" >&2; exit 1; fi
+  sleep 5
+done
+mysql <<'SQL'
+CREATE DATABASE IF NOT EXISTS `<%== model.mysql_database %>` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+CREATE USER IF NOT EXISTS '<%== model.mysql_user %>'@'localhost' IDENTIFIED BY '<%== model.mysql_passwd %>';
+ALTER USER '<%== model.mysql_user %>'@'localhost' IDENTIFIED BY '<%== model.mysql_passwd %>';
+GRANT ALL PRIVILEGES ON `<%== model.mysql_database %>`.* TO '<%== model.mysql_user %>'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+<%- else -%>
+# The database lives on <%== model.mysql_host %>; database and user are made there.
+<%- end -%>
+
+# Release. Without a release named for this instance the code of an existing
+# installation stays as it is.
+have=$(version_of "$live")
+image=$(version_of "$release")
+if [ -z "$have" ] || { [ -n "$wanted" ] && [ "$have" != "$image" ]; }; then
+  if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "$have" "$image" | sort -V | tail -n 1)" != "$image" ]; then
+    echo "Nextcloud $have is installed, the image holds the older $image: no downgrade" >&2
+    exit 1
+  fi
+  echo "bringing the code from '${have:-none}' to $image"
+  if installed; then occ maintenance:mode --on; fi
+  mkdir -p "$live"
+  # config, data and what came from the app store stay; the rest follows the
+  # release, files it dropped included.
+  rsync -a --delete --chown=<%== app::WEB_USER %>:<%== app::WEB_USER %> \
+    --exclude=/config/ --exclude=/data/ --exclude=/apps/ --exclude=/custom_apps/ --exclude=/themes/ \
+    "$release/" "$live/"
+  mkdir -p "$live/apps" "$live/custom_apps" "$live/config" "$live/data" "$live/themes"
+  for shipped in "$release"/apps/*/; do
+    rsync -a --delete --chown=<%== app::WEB_USER %>:<%== app::WEB_USER %> "$shipped" "$live/apps/$(basename "$shipped")/"
+  done
+  rsync -a --ignore-existing --chown=<%== app::WEB_USER %>:<%== app::WEB_USER %> "$release/config/" "$live/config/"
+  rsync -a --ignore-existing --chown=<%== app::WEB_USER %>:<%== app::WEB_USER %> "$release/themes/" "$live/themes/"
+  chown <%== app::WEB_USER %>:<%== app::WEB_USER %> "$live" "$live/apps" "$live/custom_apps" "$live/config" "$live/data" "$live/themes"
+  if installed; then
+    occ upgrade
+    occ maintenance:mode --off
+  fi
+fi
+
+# Where apps live: the ones of the release, and a writable directory for the
+# ones from the app store. A file of its own, written in one piece: set key
+# by key through occ, the half-written list stops Nextcloud from starting.
+mkdir -p "$live/custom_apps"
+cat > "$live/config/apps.config.php.new" <<PHP
+<?php
+\$CONFIG = [
+  'apps_paths' => [
+    ['path' => '$live/apps', 'url' => '/apps', 'writable' => false],
+    ['path' => '$live/custom_apps', 'url' => '/custom_apps', 'writable' => true],
+  ],
+];
+PHP
+chown <%== app::WEB_USER %>:<%== app::WEB_USER %> "$live/custom_apps" "$live/config/apps.config.php.new"
+chmod 640 "$live/config/apps.config.php.new"
+mv "$live/config/apps.config.php.new" "$live/config/apps.config.php"
+
+if ! installed; then
+  echo "installing Nextcloud $(version_of "$live")"
+  occ maintenance:install \
+    --database=mysql --database-host=<%== "#{model.mysql_host}:#{model.mysql_port}".shellescape %> \
+    --database-name=<%== model.mysql_database.shellescape %> --database-user=<%== model.mysql_user.shellescape %> \
+    --database-pass=<%== model.mysql_passwd.to_s.shellescape %> \
+    --admin-user=<%== model.admin_user.shellescape %> --admin-pass=<%== model.admin_passwd.to_s.shellescape %> \
+    --data-dir=<%== app::DATA_DIR.shellescape %>
+fi
+
+# Configuration
+set_system memcache.local --value='\OC\Memcache\APCu'
+set_system maintenance_window_start --value=1 --type=integer
+<%- if base_uri.present? && hostnames.any? -%>
+set_system overwrite.cli.url --value=<%== base_uri.shellescape %>
+<%- if base_uri.start_with?('https://') -%>
+set_system overwriteprotocol --value=https
+<%- end -%>
+<%- end -%>
+<%- if model.default_phone_region.present? -%>
+set_system default_phone_region --value=<%== model.default_phone_region.shellescape %>
+<%- end -%>
+<%- hostnames.each do |hostname| -%>
+domains=$(occ config:system:get trusted_domains 2>/dev/null || true)
+if ! grep -qxF <%== hostname.shellescape %> <<<"$domains"; then
+  set_system trusted_domains "$(grep -c . <<<"$domains" || true)" --value=<%== hostname.shellescape %>
+fi
+<%- end -%>
+occ background:cron >/dev/null
+
+# Apps
+<%- model.effective_apps.each do |id| -%>
+known=$(occ app:list --output=json)
+if [[ "$known" != *<%== %("#{id}":).shellescape %>* ]]; then occ app:install <%== id.shellescape %>; fi
+occ app:enable <%== id.shellescape %> >/dev/null
+<%- end -%>
+
+<%- if model.oidc? -%>
+# Login provider '<%== model.oidc_name %>' (added or updated by name)
+occ user_oidc:provider <%== Shellwords.join(model.oidc_provider_arguments) %> >/dev/null
+set_system user_oidc auto_provision --value=<%== model.oidc_auto_provision ? 'true' : 'false' %> --type=boolean
+set_system user_oidc soft_auto_provision --value=true --type=boolean
+set_system user_oidc userinfo_bearer_validation --value=<%== model.oidc_bearer ? 'true' : 'false' %> --type=boolean
+# Redirect URI to register with the provider: <%== model.oidc_redirect_uri(base_uri) %>
+<%- else -%>
+# No login provider configured.
+<%- end -%>
+
+# occ reports some failures on its output only: make sure Nextcloud still answers.
+if ! installed; then echo "Nextcloud does not answer after provisioning" >&2; exit 1; fi
+
+echo "nextcloud provisioning done"

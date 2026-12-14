@@ -1,7 +1,9 @@
 [Unit]
 Description=Nextcloud cron.php job
+After=nextcloud_provision.service
+ConditionPathExists=<%== CloudModel::WebApps::NextcloudWebApp::LIVE_DIR %>/config/config.php
 
 [Service]
-User=www
-ExecStart=/usr/bin/php -f /var/www/nextcloud/cron.php
+User=<%== CloudModel::WebApps::NextcloudWebApp::WEB_USER %>
+ExecStart=/usr/bin/php -d apc.enable_cli=1 -f <%== CloudModel::WebApps::NextcloudWebApp::LIVE_DIR %>/cron.php
 KillMode=process

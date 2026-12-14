@@ -483,6 +483,13 @@ describe CloudModel::Workers::Services::NginxWorker do
       subject.deploy_web_locations
     end
 
+    it 'should fetch per instance when the app has a fetch command of its own' do
+      allow(web_app).to receive(:fetch_app_command).and_return 'fetch --release 1.2.3'
+      expect(TestWebApp).not_to receive(:fetch_app_command)
+      expect(subject).to receive(:chroot!).with "/path/to/install", 'fetch --release 1.2.3', "Failed to download test"
+      subject.deploy_web_locations
+    end
+
     it 'should render nginx config if app has one' do
       web_app.name = 'Some Name'
 
