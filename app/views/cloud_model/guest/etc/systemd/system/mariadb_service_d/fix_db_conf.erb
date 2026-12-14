@@ -1,7 +1,9 @@
 [Service]
 PermissionsStartOnly=true
 ExecStartPre=/bin/chown -R mysql:root /var/lib/mysql
-#ExecStartPre=/bin/sh -c "/bin/ls /var/lib/mysql/mysql || /usr/bin/mysql_install_db"
+# An empty data volume shadows the system tables the package installed into
+# the root image: create them there on the first start.
+ExecStartPre=/bin/sh -c "test -d /var/lib/mysql/mysql || mariadb-install-db --user=mysql --datadir=/var/lib/mysql --skip-test-db --auth-root-authentication-method=socket"
 ExecStartPost=-/usr/bin/mysql -e "CREATE USER 'monitoring'@'<%= CloudModel::Host.first.private_network.tinc_network.gsub('.0', '.%') %>' IDENTIFIED BY '';"
 <%- CloudModel.config.backup_hosts.each do |h| -%>
 ExecStartPost=-/usr/bin/mysql -e "CREATE USER 'backup'@'<%= h %>' IDENTIFIED BY '';GRANT ALL PRIVILEGES ON *.* TO 'backup'@'<%= h %>';"
