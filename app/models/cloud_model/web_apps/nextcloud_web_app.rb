@@ -138,6 +138,13 @@ module CloudModel
       #     WebDAV requests
       field :oidc_bearer, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] oidc_local_login
+      #   @return [Boolean] offer Nextcloud's own login form next to the
+      #     provider. Off sends everyone who opens the login page straight
+      #     to the provider; `/login?direct=1` still reaches the form, for
+      #     the administrator created at installation.
+      field :oidc_local_login, type: Mongoid::Boolean, default: true
+
       # MySQL identifiers are interpolated unescaped into SQL, so restrict
       # them to a safe character set.
       validates :mysql_user, :mysql_database, format: { with: /\A[a-zA-Z0-9_]+\z/ }
@@ -176,7 +183,7 @@ module CloudModel
           :nextcloud_version, :mysql_host, :mysql_port, :mysql_user, :mysql_database, :admin_user,
           :default_phone_region, :apps, :oidc_name, :oidc_auto_discovery_url, :oidc_client_id,
           :oidc_client_secret, :oidc_scopes, :oidc_uid_claim, :oidc_unique_uid, :oidc_auto_provision,
-          :oidc_bearer, { apps: [] }
+          :oidc_bearer, :oidc_local_login, { apps: [] }
         ]
       end
 

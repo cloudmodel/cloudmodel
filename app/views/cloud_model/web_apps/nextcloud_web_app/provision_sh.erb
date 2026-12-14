@@ -131,6 +131,9 @@ occ user_oidc:provider <%== Shellwords.join(model.oidc_provider_arguments) %> >/
 set_system user_oidc auto_provision --value=<%== model.oidc_auto_provision ? 'true' : 'false' %> --type=boolean
 set_system user_oidc soft_auto_provision --value=true --type=boolean
 set_system user_oidc userinfo_bearer_validation --value=<%== model.oidc_bearer ? 'true' : 'false' %> --type=boolean
+# With one provider and no other login offered, the login page goes straight
+# to the provider (/login?direct=1 still shows Nextcloud's own form)
+occ config:app:set --type=string --value=<%== model.oidc_local_login ? 1 : 0 %> user_oidc allow_multiple_user_backends >/dev/null
 # Redirect URI to register with the provider: <%== model.oidc_redirect_uri(base_uri) %>
 <%- else -%>
 # No login provider configured.

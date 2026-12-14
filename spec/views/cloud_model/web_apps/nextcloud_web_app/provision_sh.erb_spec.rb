@@ -93,6 +93,12 @@ RSpec.describe 'cloud_model/web_apps/nextcloud_web_app/provision_sh', type: :vie
       expect(script).to include 'set_system user_oidc auto_provision --value=false --type=boolean'
       expect(script).to include 'set_system user_oidc soft_auto_provision --value=true --type=boolean'
       expect(script).to include 'set_system user_oidc userinfo_bearer_validation --value=true --type=boolean'
+      expect(script).to include 'occ config:app:set --type=string --value=1 user_oidc allow_multiple_user_backends'
+    end
+
+    it 'sends the login page straight to the provider without the local login' do
+      model.oidc_local_login = false
+      expect(script).to include 'occ config:app:set --type=string --value=0 user_oidc allow_multiple_user_backends'
     end
 
     it 'names the redirect URI to register' do

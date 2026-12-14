@@ -11,6 +11,8 @@ describe CloudModel::WebApps::NextcloudWebApp do
   it { expect(subject).to have_field(:oidc_auto_provision).of_type(Mongoid::Boolean).with_default_value_of(true) }
   it { expect(subject).to have_field(:oidc_bearer).of_type(Mongoid::Boolean).with_default_value_of(false) }
 
+  it { expect(subject).to have_field(:oidc_local_login).of_type(Mongoid::Boolean).with_default_value_of(true) }
+
   describe 'secrets' do
     it 'generates the database and the administrator password on create' do
       app = described_class.create! name: 'Cloud'
