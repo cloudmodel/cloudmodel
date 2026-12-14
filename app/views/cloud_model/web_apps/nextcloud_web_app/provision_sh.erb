@@ -130,6 +130,10 @@ occ app:enable <%== id.shellescape %> >/dev/null
 occ user_oidc:provider <%== Shellwords.join(model.oidc_provider_arguments) %> >/dev/null
 set_system user_oidc auto_provision --value=<%== model.oidc_auto_provision ? 'true' : 'false' %> --type=boolean
 set_system user_oidc soft_auto_provision --value=true --type=boolean
+# The account name may be a claim the provider only gives at its userinfo
+# endpoint, not in the ID token; without this such a login ends in
+# "Failed to provision the user"
+set_system user_oidc enrich_login_id_token_with_userinfo --value=true --type=boolean
 set_system user_oidc userinfo_bearer_validation --value=<%== model.oidc_bearer ? 'true' : 'false' %> --type=boolean
 # With one provider and no other login offered, the login page goes straight
 # to the provider (/login?direct=1 still shows Nextcloud's own form)

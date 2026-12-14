@@ -92,6 +92,7 @@ RSpec.describe 'cloud_model/web_apps/nextcloud_web_app/provision_sh', type: :vie
     it 'takes existing accounts, creates none and checks tokens at the provider' do
       expect(script).to include 'set_system user_oidc auto_provision --value=false --type=boolean'
       expect(script).to include 'set_system user_oidc soft_auto_provision --value=true --type=boolean'
+      expect(script).to include 'set_system user_oidc enrich_login_id_token_with_userinfo --value=true --type=boolean'
       expect(script).to include 'set_system user_oidc userinfo_bearer_validation --value=true --type=boolean'
       expect(script).to include 'occ config:app:set --type=string --value=1 user_oidc allow_multiple_user_backends'
     end
