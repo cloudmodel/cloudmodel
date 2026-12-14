@@ -12,6 +12,14 @@ describe CloudModel::Workers::Components::MariadbClientComponentWorker do
   describe 'build' do
     before do
       allow(subject).to receive :chroot!
+      allow(subject).to receive(:chroot).with('/tmp/build', 'command -v mysql').and_return([false, ''])
+    end
+
+    it 'should leave a MySQL client that is there alone (installing would remove its server)' do
+      allow(subject).to receive(:chroot).with('/tmp/build', 'command -v mysql').and_return([true, '/usr/bin/mysql'])
+      expect(subject).not_to receive(:chroot!)
+
+      subject.build '/tmp/build'
     end
 
     it 'should add mariadb dep repo' do
