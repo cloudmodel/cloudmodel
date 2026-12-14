@@ -76,6 +76,11 @@ module CloudModel
       0xff => :not_started
     }, default: :not_started
 
+    # @!attribute [rw] published_dns_records
+    #   @return [Array<Hash>] the records of the services a DNS publisher
+    #     has written, see {#publish_dns_records}
+    field :published_dns_records, type: Array, default: []
+
     field :deploy_last_issue, type: String
     field :last_deploy_finished_at, type: Time
     # Set while a new container waits for its switch-over (deploy_state :prepared)
@@ -106,6 +111,7 @@ module CloudModel
     before_validation :set_mac_address, :on => :create
     before_save :stage_nginx_config_on_cpu_change
     after_destroy     :remove_external_address_resolution
+    after_destroy     :withdraw_dns_records
 
     around_save :apply_current_lxd_container_config
     around_save :apply_address_resolution
@@ -176,6 +182,39 @@ module CloudModel
       if resolution = external_address_resolution
         resolution.destroy
       end
+    end
+
+    # @return [Array<Hash>] what the DNS has to say for the services of
+    #   the guest, normalized (see {CloudModel::DnsRecords})
+    def dns_records
+      CloudModel::DnsRecords.normalize services.flat_map(&:dns_records)
+    end
+
+    # Brings the DNS to what the services ask for: hands {#dns_records} to
+    # the DNS publishers, together with the records written earlier that no
+    # service asks for any more, and remembers what was written. A record
+    # another guest has published as well is not taken away.
+    # @return [Array<Hash>] the records nobody has written (no publisher
+    #   for their zone); they have to be set by hand
+    # @raise when a publisher fails; nothing is remembered then, so the
+    #   next run tries again
+    def publish_dns_records
+      wanted = dns_records
+      stale = dns_records_only_mine(CloudModel::DnsRecords.normalize(published_dns_records) - wanted)
+      return [] if wanted.empty? && stale.empty? && published_dns_records.blank?
+
+      written = CloudModel::DnsRecords.publish set: wanted, remove: stale
+      set published_dns_records: written unless new_record?
+      wanted - written
+    end
+
+    # Takes the published records out of the DNS when the guest goes. A
+    # failure does not keep the guest: the records stay and are named.
+    def withdraw_dns_records
+      stale = dns_records_only_mine CloudModel::DnsRecords.normalize(published_dns_records)
+      CloudModel::DnsRecords.publish remove: stale
+    rescue StandardError => e
+      Rails.logger.error "DNS records of guest #{name} not withdrawn (#{e.message}): #{stale.map { |r| r.values_at('name', 'type').join(' ') }.join(', ')}"
     end
 
     def external_alt_names_string
@@ -988,6 +1027,14 @@ module CloudModel
     end
 
     private
+
+    # @return [Array<Hash>] the given records without those another guest
+    #   has published as well
+    def dns_records_only_mine records
+      records.reject do |record|
+        CloudModel::Guest.where(:_id.ne => id, published_dns_records: { '$elemMatch' => record }).exists?
+      end
+    end
     # Embedded documents of a service (an Nginx service's basic auth logins,
     # …) — the field copy in {#copy_to_host} does not reach them.
     def copy_embedded_documents source, target

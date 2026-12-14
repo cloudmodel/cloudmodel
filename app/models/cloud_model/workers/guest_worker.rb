@@ -286,6 +286,17 @@ module CloudModel
         end
       end
 
+      # A provider that refuses must not keep the guest from its deploy: the
+      # records are named, and the next deploy or
+      # `rake cloudmodel:guest:publish_dns_records` tries again.
+      def publish_dns_records
+        guest.publish_dns_records.each do |record|
+          comment_sub_step "No DNS publisher for #{record['name']} #{record['type']}: set it by hand"
+        end
+      rescue StandardError => e
+        comment_sub_step "DNS records not published: #{e.message}"
+      end
+
       # Builds the guest's new container and, unless `launch: false`, switches
       # the guest over to it. With `launch: false` everything up to the switch
       # is done — the new container sits ready beside the running old one,
@@ -314,6 +325,7 @@ module CloudModel
           ['Config network', :config_network],
           ['Config firewall', :config_firewall],
           ['Activate Address Resolution', :activate_address_resolution],
+          ['Publish DNS records', :publish_dns_records],
           ['Record package list', :record_new_container],
         ]
         if options[:launch] == false

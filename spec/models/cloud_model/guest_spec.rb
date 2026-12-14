@@ -331,6 +331,93 @@ describe CloudModel::Guest do
     end
   end
 
+  describe 'DNS records of the services' do
+    let(:mx) { { 'name' => 'example.com', 'type' => 'MX', 'value' => '10 mail.example.com.' } }
+    let(:spf) { { 'name' => 'example.com', 'type' => 'TXT', 'value' => 'v=spf1 mx -all' } }
+    let(:old) { { 'name' => 'example.org', 'type' => 'MX', 'value' => '10 mail.example.com.' } }
+    let(:guest) { Factory :guest }
+
+    before { allow_any_instance_of(CloudModel::Guest).to receive(:stop).and_return true }
+    after { CloudModel::DnsRecords.publishers.clear }
+
+    it { expect(subject).to have_field(:published_dns_records).of_type(Array).with_default_value_of([]) }
+
+    describe '#dns_records' do
+      it 'collects the records of all services, normalized' do
+        allow(subject).to receive(:services).and_return [
+          double(dns_records: [{ name: 'Example.com', type: 'mx', value: '10 mail.example.com.' }]),
+          double(dns_records: []),
+          double(dns_records: [spf, mx])
+        ]
+        expect(subject.dns_records).to eq [mx, spf]
+      end
+    end
+
+    describe '#publish_dns_records' do
+      it 'asks nobody when no service wants a record and none was written' do
+        expect(CloudModel::DnsRecords).not_to receive(:publish)
+        expect(guest.publish_dns_records).to eq []
+      end
+
+      it 'hands over what is wanted and what is no longer wanted, and remembers what was written' do
+        guest.set published_dns_records: [old, mx]
+        allow(guest).to receive(:dns_records).and_return [mx, spf]
+        expect(CloudModel::DnsRecords).to receive(:publish).with(set: [mx, spf], remove: [old]).and_return [mx, spf]
+
+        expect(guest.publish_dns_records).to eq []
+        expect(guest.reload.published_dns_records).to eq [mx, spf]
+      end
+
+      it 'returns what nobody has written' do
+        allow(guest).to receive(:dns_records).and_return [mx, spf]
+        allow(CloudModel::DnsRecords).to receive(:publish).and_return [mx]
+
+        expect(guest.publish_dns_records).to eq [spf]
+        expect(guest.reload.published_dns_records).to eq [mx]
+      end
+
+      it 'leaves a record another guest has published as well' do
+        Factory(:guest).set published_dns_records: [old]
+        guest.set published_dns_records: [old]
+        allow(guest).to receive(:dns_records).and_return [mx]
+        expect(CloudModel::DnsRecords).to receive(:publish).with(set: [mx], remove: []).and_return [mx]
+
+        guest.publish_dns_records
+      end
+
+      it 'remembers nothing new when the publisher fails' do
+        guest.set published_dns_records: [old]
+        allow(guest).to receive(:dns_records).and_return [mx]
+        allow(CloudModel::DnsRecords).to receive(:publish).and_raise 'refused'
+
+        expect { guest.publish_dns_records }.to raise_error 'refused'
+        expect(guest.reload.published_dns_records).to eq [old]
+      end
+    end
+
+    describe '#withdraw_dns_records' do
+      it 'takes the published records out of the DNS' do
+        guest.set published_dns_records: [mx, spf]
+        expect(CloudModel::DnsRecords).to receive(:publish).with(remove: [mx, spf])
+
+        guest.withdraw_dns_records
+      end
+
+      it 'does not raise when the publisher fails' do
+        guest.set published_dns_records: [mx]
+        allow(CloudModel::DnsRecords).to receive(:publish).and_raise 'refused'
+        expect(Rails.logger).to receive(:error).with(/not withdrawn \(refused\): example.com MX/)
+
+        expect { guest.withdraw_dns_records }.not_to raise_error
+      end
+
+      it 'is called after destroy' do
+        expect(subject).to receive(:withdraw_dns_records)
+        subject.run_callbacks :destroy
+      end
+    end
+  end
+
   describe '#external_alt_names_string' do
     it 'should concat alt_names with a comma' do
       allow(subject).to receive(:external_alt_names).and_return ['alt.example.com', 'www.alt.example.com']

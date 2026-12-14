@@ -496,6 +496,24 @@ namespace :cloudmodel do
       @guest_worker = CloudModel::Workers::GuestWorker.new CloudModel::Guest.find(ENV['GUEST_ID'])
     end
 
+    desc "Write the DNS records the services ask for (GUEST_ID=<id>; all guests without)"
+    task :publish_dns_records => [:environment] do
+      guests = ENV['GUEST_ID'].present? ? [CloudModel::Guest.find(ENV['GUEST_ID'])] : CloudModel::Guest.all.to_a
+      failed = false
+      guests.each do |guest|
+        next if guest.dns_records.empty? && guest.published_dns_records.blank?
+        begin
+          unwritten = guest.publish_dns_records
+          puts "#{guest.name}: #{guest.published_dns_records.size} written"
+          unwritten.each { |record| puts "  no DNS publisher for #{record['name']} #{record['type']}: set it by hand" }
+        rescue StandardError => e
+          failed = true
+          puts "#{guest.name}: FAILED #{e.message}"
+        end
+      end
+      abort 'Not all DNS records were published' if failed
+    end
+
     # desc "Deploy guest with id given as guest_id"
     # task :deploy => [:environment, :load_guest] do
     #   @guest_worker.deploy

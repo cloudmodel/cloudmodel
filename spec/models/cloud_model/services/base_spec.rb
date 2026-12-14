@@ -217,4 +217,10 @@ describe CloudModel::Services::Base do
       expect{ subject.restore }.to raise_error(RuntimeError, 'Service has no restore')
     end
   end
+  describe '#dns_records' do
+    it 'asks the DNS for nothing' do
+      expect(subject.dns_records).to eq []
+    end
+  end
+
 end

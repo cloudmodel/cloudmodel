@@ -245,6 +245,13 @@ module CloudModel
         true
       end
 
+      # What the DNS has to say for this service beyond the address of the
+      # guest (see {CloudModel::DnsRecords}); nothing for most services.
+      # @return [Array<Hash>] `:name`, `:type`, `:value`
+      def dns_records
+        []
+      end
+
       private
 
       # Short-timeout HTTP GET for monitoring probes of a service endpoint.

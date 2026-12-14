@@ -321,6 +321,29 @@ describe CloudModel::Workers::GuestWorker do
     end
   end
 
+  describe 'publish_dns_records' do
+    it 'should publish the records of the guest' do
+      expect(guest).to receive(:publish_dns_records).and_return []
+      expect(subject).not_to receive(:comment_sub_step)
+
+      subject.publish_dns_records
+    end
+
+    it 'should name the records nobody has written' do
+      allow(guest).to receive(:publish_dns_records).and_return [{ 'name' => 'example.com', 'type' => 'MX', 'value' => '10 mail.example.com.' }]
+      expect(subject).to receive(:comment_sub_step).with('No DNS publisher for example.com MX: set it by hand')
+
+      subject.publish_dns_records
+    end
+
+    it 'should not fail the deploy when the provider refuses' do
+      allow(guest).to receive(:publish_dns_records).and_raise 'provider says 403'
+      expect(subject).to receive(:comment_sub_step).with('DNS records not published: provider says 403')
+
+      expect { subject.publish_dns_records }.not_to raise_error
+    end
+  end
+
   describe 'accessors' do
     it 'should expose host' do
       expect(subject.host).to eq host

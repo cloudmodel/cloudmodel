@@ -5,6 +5,7 @@ require "cloud_model/engine"
 require "cloud_model/monitoring"
 #require "cloud_model/call_rake"
 require "cloud_model/execution_exception"
+require "cloud_model/dns_records"
 
 module CloudModel
   # Build states a template can rest in (finished, failed, not_started) —
