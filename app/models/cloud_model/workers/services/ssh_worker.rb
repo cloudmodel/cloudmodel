@@ -20,7 +20,10 @@ module CloudModel
           ssh_www_key_source = "#{host_source_dir}/var/www/.ssh"
 
           mkdir_p ssh_host_key_source
-          %w(dsa ecdsa ed25519 rsa).each do |type|
+          # No DSA key: OpenSSH 10 cannot generate one any more, and sshd has
+          # not offered DSA host keys by default since 7.0. A stored one from
+          # an earlier deploy is still copied along below.
+          %w(ecdsa ed25519 rsa).each do |type|
             key_file = "ssh_host_#{type}_key"
             begin
               @host.sftp.lstat! "#{ssh_host_key_source}/#{key_file}"

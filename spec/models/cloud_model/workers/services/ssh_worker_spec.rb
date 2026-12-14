@@ -44,7 +44,12 @@ describe CloudModel::Workers::Services::SshWorker do
     end
 
     it 'should generate missing host keys' do
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "ssh-keygen -t dsa -f /etc/ssh/ssh_host_dsa_key -N ''", 'Failed to generate host keys')
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N ''", 'Failed to generate host keys')
+      subject.write_config
+    end
+
+    it 'should not generate a DSA host key (OpenSSH 10 has none)' do
+      expect(subject).not_to receive(:chroot!).with(anything, /-t dsa/, anything)
       subject.write_config
     end
 
