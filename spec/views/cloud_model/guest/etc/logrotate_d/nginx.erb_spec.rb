@@ -1,9 +1,9 @@
 require 'spec_helper'
 
 RSpec.describe 'cloud_model/guest/etc/logrotate_d/nginx', type: :view do
-  def rules(**attributes)
+  def rules(os_version: nil, **attributes)
     model = CloudModel::Services::Nginx.new(**attributes)
-    render template: 'cloud_model/guest/etc/logrotate_d/nginx', locals: { model: model, guest: CloudModel::Guest.new }
+    render template: 'cloud_model/guest/etc/logrotate_d/nginx', locals: { model: model, guest: CloudModel::Guest.new(os_version: os_version) }
     rendered
   end
 
@@ -28,4 +28,10 @@ RSpec.describe 'cloud_model/guest/etc/logrotate_d/nginx', type: :view do
   it 'leaves Passenger out of a guest without it' do
     expect(rules).not_to include 'reopen-logs'
   end
+  it "rotates Passenger's own log where it has one" do
+    expect(rules(passenger_supported: true, os_version: 'debian-13')).to include "/var/log/passenger/passenger.log {\n\tdaily"
+    expect(rules(passenger_supported: true, os_version: 'debian-12')).not_to include '/var/log/passenger'
+    expect(rules(os_version: 'debian-13')).not_to include '/var/log/passenger'
+  end
+
 end

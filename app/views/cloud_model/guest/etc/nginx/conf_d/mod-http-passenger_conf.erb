@@ -4,3 +4,8 @@
 # that line; the releases are mounted read-only under /opt/ruby.
 passenger_root /usr/lib/ruby/vendor_ruby/phusion_passenger/locations.ini;
 passenger_ruby /usr/local/ruby/bin/ruby;
+<% if (log_file = model.passenger_log_file(guest.os_version)) -%>
+# Passenger here does not open a log in the web server's log directory
+# (writable by the web user) and would not start
+passenger_log_file <%= log_file %>;
+<% end -%>

@@ -642,4 +642,23 @@ describe CloudModel::Services::Nginx do
     end
   end
 
+  describe '#passenger_log_file' do
+    it 'is a file in a directory of root from Debian 13 on' do
+      subject.passenger_supported = true
+      expect(subject.passenger_log_file('debian-13')).to eq '/var/log/passenger/passenger.log'
+      expect(subject.passenger_log_file('debian-14')).to eq '/var/log/passenger/passenger.log'
+    end
+
+    it 'is none on older guests and on other systems, which keep the error log' do
+      subject.passenger_supported = true
+      expect(subject.passenger_log_file('debian-12')).to be_nil
+      expect(subject.passenger_log_file('ubuntu-24.04')).to be_nil
+      expect(subject.passenger_log_file(nil)).to be_nil
+    end
+
+    it 'is none without Passenger' do
+      expect(subject.passenger_log_file('debian-13')).to be_nil
+    end
+  end
+
 end

@@ -443,6 +443,9 @@ module CloudModel
               # the Passenger module's own snippet names /usr/bin/passenger_free_ruby — the first ruby on a
               # login shell's PATH; ours is the shim, which picks the app's release
               mkdir_p "#{@guest.deploy_path}/etc/nginx/conf.d"
+              if (log_file = @model.passenger_log_file(@guest.os_version))
+                mkdir_p "#{@guest.deploy_path}#{File.dirname log_file}"
+              end
               render_to_remote "/cloud_model/guest/etc/nginx/conf.d/mod-http-passenger.conf", "#{@guest.deploy_path}/etc/nginx/conf.d/mod-http-passenger.conf", 0644, guest: @guest, model: @model
             elsif @model.capistrano_supported?
               render_to_remote "/cloud_model/guest/etc/nginx/server.d/cap-deployed.conf", "#{@guest.deploy_path}/etc/nginx/server.d/cap-deployed.conf", guest: @guest, model: @model

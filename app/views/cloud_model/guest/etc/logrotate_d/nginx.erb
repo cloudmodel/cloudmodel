@@ -27,3 +27,18 @@
 <% end -%>
 	endscript
 }
+<% if (log_file = model.passenger_log_file(guest.os_version)) -%>
+
+# Passenger's own log (and the apps' output), in a directory of root's
+<%= log_file %> {
+	daily
+	missingok
+	rotate 14
+	compress
+	delaycompress
+	notifempty
+	postrotate
+		/usr/bin/systemd-run --quiet --collect --no-block /usr/bin/passenger-config reopen-logs --ignore-passenger-not-running >/dev/null 2>&1 || true
+	endscript
+}
+<% end -%>

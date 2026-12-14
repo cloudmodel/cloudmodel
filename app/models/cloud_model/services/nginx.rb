@@ -599,6 +599,22 @@ module CloudModel
         end
       end
 
+      # Where Passenger writes its own log on guests whose Passenger refuses
+      # the web server's error log: from Debian 13 on its watchdog does not
+      # open a log in a directory someone other than root can write (the
+      # nginx log directory belongs to the web user) and does not start.
+      # Older guests keep the error log, where their apps' output has
+      # always been.
+      PASSENGER_LOG_FILE = '/var/log/passenger/passenger.log'.freeze
+
+      # @param os_version [String, nil] e.g. `"debian-13"`
+      # @return [String, nil] the log file of Passenger's own, nil where it
+      #   shares the web server's error log
+      def passenger_log_file os_version = guest.try(:os_version)
+        return unless passenger_supported
+        PASSENGER_LOG_FILE if os_version.to_s =~ /\Adebian-(\d+)/ && $1.to_i >= 13
+      end
+
       def passenger_env_vars_without_nginx_variables
         (passenger_env_vars || {}).each do |key, value|
           errors.add :passenger_env_vars, "value of #{key} must not contain '$' (nginx would expand it as a variable)" if value.to_s.include?('$')
