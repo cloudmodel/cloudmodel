@@ -251,9 +251,12 @@ module CloudModel
 
       def configure
         [
-          ["mkdir -p /etc/systemd/system/timers.target.wants /etc/systemd/system/multi-user.target.wants", "create unit directories"],
+          ["mkdir -p /etc/systemd/system/timers.target.wants /etc/systemd/system/multi-user.target.wants /etc/systemd/system/nginx.service.requires", "create unit directories"],
           ["ln -sf /etc/systemd/system/nextcloudcron.timer /etc/systemd/system/timers.target.wants/nextcloudcron.timer", "enable nextcloudcron timer"],
-          ["ln -sf /etc/systemd/system/nextcloud_provision.service /etc/systemd/system/multi-user.target.wants/nextcloud_provision.service", "enable nextcloud provisioning"]
+          ["ln -sf /etc/systemd/system/nextcloud_provision.service /etc/systemd/system/multi-user.target.wants/nextcloud_provision.service", "enable nextcloud provisioning"],
+          # Ordering alone lets the web server start after a failed run; a
+          # Nextcloud that is not installed offers its setup page to anyone.
+          ["ln -sf /etc/systemd/system/nextcloud_provision.service /etc/systemd/system/nginx.service.requires/nextcloud_provision.service", "serve only after provisioning succeeded"]
         ]
       end
 

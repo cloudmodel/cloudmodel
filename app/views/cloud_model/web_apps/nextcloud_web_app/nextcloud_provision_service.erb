@@ -1,8 +1,9 @@
 [Unit]
 Description=Nextcloud provisioning (database, release, configuration, apps, login provider)
 After=mariadb.service mysql.service network-online.target
-# The web server comes after: before the installation Nextcloud would offer
-# its setup page to whoever asks first.
+# The web server comes after, and requires this unit (nginx.service.requires):
+# before the installation Nextcloud would offer its setup page to whoever
+# asks first, so a failed run keeps the web server down.
 Before=nginx.service
 Wants=network-online.target
 

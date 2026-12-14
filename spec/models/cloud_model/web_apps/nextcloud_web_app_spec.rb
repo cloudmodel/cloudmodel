@@ -121,5 +121,10 @@ describe CloudModel::WebApps::NextcloudWebApp do
       expect(commands).to include 'multi-user.target.wants/nextcloud_provision.service'
       expect(commands).to include 'timers.target.wants/nextcloudcron.timer'
     end
+
+    it 'makes the web server require the provisioning, so a failed installation is not served' do
+      commands = subject.configure.map(&:first).join("\n")
+      expect(commands).to include 'ln -sf /etc/systemd/system/nextcloud_provision.service /etc/systemd/system/nginx.service.requires/nextcloud_provision.service'
+    end
   end
 end
