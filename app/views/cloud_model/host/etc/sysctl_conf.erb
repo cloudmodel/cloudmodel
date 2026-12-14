@@ -82,3 +82,14 @@
 fs.inotify.max_queued_events = 1048576
 fs.inotify.max_user_instances = 1048576
 fs.inotify.max_user_watches = 1048576
+
+###################################################################
+# Kernel keys per user for virtualization
+#
+# All unprivileged containers share one host uid, and systemd asks for a
+# session keyring per unit it starts. With the default of 200 keys a host
+# with a few dozen containers runs out, and units then fail with status
+# 237/KEYRING (seen first on mount units such as tmp.mount).
+
+kernel.keys.maxkeys = 20000
+kernel.keys.maxbytes = 2000000
