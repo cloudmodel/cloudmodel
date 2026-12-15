@@ -129,6 +129,19 @@ module CloudModel
       #     mail is signed with; see {#generate_dkim_keys}. Keys as in {.hash_key}.
       field :dkim_keys, type: Hash, default: {}
 
+      # @!attribute [rw] directory_url
+      #   @return [String, nil] where the guest fetches further mailboxes,
+      #     addresses and aliases from, next to the fixed lists above: an
+      #     HTTPS address that answers a GET with the export described in
+      #     {#directory?}. Blank: the fixed lists are all there is.
+      field :directory_url, type: String, default: nil
+
+      # @!attribute [rw] directory_token
+      #   @return [String, nil] the bearer token the guest shows the
+      #     directory; made when a {#directory_url} is set. The directory
+      #     is given {#directory_token_digest}, not the token.
+      field :directory_token, type: String, default: nil
+
       # @!attribute [rw] ssl_cert
       #   @return [CloudModel::Certificate, nil] certificate of {#effective_hostname}
       belongs_to :ssl_cert, class_name: 'CloudModel::Certificate', optional: true
@@ -162,6 +175,18 @@ module CloudModel
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
 
+      # The directory export in the guest: script, its settings, the token,
+      # the fixed lists as rendered at deploy, and the last good export
+      # (on the mailbox volume, so it outlives a redeploy).
+      DIRECTORY_SCRIPT = '/usr/local/sbin/mail-directory-sync'.freeze
+      DIRECTORY_DIR = '/etc/mail/directory'.freeze
+      DIRECTORY_CONFIG = "#{DIRECTORY_DIR}/config.json".freeze
+      DIRECTORY_TOKEN_FILE = "#{DIRECTORY_DIR}/token".freeze
+      DIRECTORY_BASE_DIR = "#{DIRECTORY_DIR}/base".freeze
+      DIRECTORY_STATE_DIR = "#{VMAIL_DIR}/.mail-directory".freeze
+      # Minutes between two fetches.
+      DIRECTORY_INTERVAL = 5
+
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
       SUBMISSIONS_PORT = 465
@@ -175,11 +200,13 @@ module CloudModel
       RELAY_HOST_FORMAT = /\A\[?[a-zA-Z0-9.-]+\]?(?::\d{1,5})?\z/
 
       before_validation :normalize_lists
+      before_validation :ensure_directory_token
 
       validates :hostname, format: { with: DOMAIN_FORMAT }, allow_blank: true
       validates :oauth2_introspection_url, format: { with: %r{\Ahttps?://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :oauth2_username_attribute, format: { with: /\A[A-Za-z0-9_.-]+\z/ }
       validate :oauth2_ca_must_be_certificates
+      validates :directory_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
@@ -225,6 +252,39 @@ module CloudModel
       # @return [Boolean] whether clients can log in with an OAuth 2 token
       def oauth2?
         oauth2_introspection_url.present?
+      end
+
+      # Whether the guest takes mailboxes, addresses and aliases from a
+      # directory next to the fixed lists. The directory answers
+      #
+      #     {"version": 1,
+      #      "mailboxes": [{"address": "ada@example.com", "owners": ["ada@login.example"], "addresses": ["a.l@example.com"]}],
+      #      "aliases": [{"address": "info@example.com", "targets": ["ada@example.com"]}]}
+      #
+      # A mailbox is opened by its owners: the names their logins go by
+      # (the claim of their token), which need not be addresses of this
+      # server. The guest fetches it every {DIRECTORY_INTERVAL} minutes and
+      # at start, keeps working on the last good copy while the directory
+      # is down, takes only addresses of its own domains, and never lets
+      # the directory change a mailbox or alias of the fixed lists.
+      # @return [Boolean]
+      def directory?
+        directory_url.present?
+      end
+
+      # @return [String, nil] SHA-256 of the token, in hex: what the
+      #   directory is told to accept
+      def directory_token_digest
+        Digest::SHA256.hexdigest(directory_token) if directory_token.present?
+      end
+
+      # @return [Hash] the settings of the script in the guest
+      def directory_config
+        {
+          url: directory_url, token_file: DIRECTORY_TOKEN_FILE, domains: domains, uid: VMAIL_UID, vmail_dir: VMAIL_DIR,
+          base_dir: DIRECTORY_BASE_DIR, state_dir: DIRECTORY_STATE_DIR, users_file: '/etc/dovecot/users', users_group: 'dovecot',
+          postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4
+        }
       end
 
       # @return [String] the address postmaster notices are sent from
@@ -398,6 +458,11 @@ module CloudModel
         alias_targets.fetch(address, []).flat_map do |target|
           alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
         end.uniq
+      end
+
+      def ensure_directory_token
+        self.directory_url = directory_url.to_s.strip.presence
+        self.directory_token = SecureRandom.urlsafe_base64(32) if directory? && directory_token.blank?
       end
 
       def normalize_lists

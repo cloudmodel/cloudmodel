@@ -1,0 +1,11 @@
+# Written by CloudModel.
+[Unit]
+Description=Fetch mailboxes, addresses and aliases from the directory
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=<%= CloudModel::Services::Mail::DIRECTORY_INTERVAL %>min
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target

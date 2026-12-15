@@ -91,6 +91,40 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should set up no directory sync without a directory' do
+      expect(subject).not_to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-directory-sync', any_args)
+      subject.write_config
+    end
+
+    context 'with a directory' do
+      before { model.directory_url = 'https://webmail.example.com/directory/export'; model.valid? }
+
+      it 'should keep the fixed lists as the base the script adds to' do
+        locals = { guest: guest, model: model }
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/users', '/etc/mail/directory/base/users', 0600, locals)
+        %w[vmailbox virtual sender_login].each do |table|
+          expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/postfix/#{table}", "/etc/mail/directory/base/#{table}", 0600, locals)
+        end
+        subject.write_config
+      end
+
+      it 'should put settings and token where only root reads them' do
+        expect(subject).to receive(:upload_to_guest).with(JSON.pretty_generate(model.directory_config) + "\n", '/etc/mail/directory/config.json', '0600')
+        expect(subject).to receive(:upload_to_guest).with("#{model.directory_token}\n", '/etc/mail/directory/token', '0600')
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chmod 700 /etc/mail/directory /etc/mail/directory/base', anything)
+        subject.write_config
+      end
+
+      it 'should install the script with its unit and timer, and python3 where it is missing' do
+        locals = { guest: guest, model: model }
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /command -v python3 .*apt-get install -y python3/, anything)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-directory-sync', '/usr/local/sbin/mail-directory-sync', 0755, locals)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-directory-sync.service', '/etc/systemd/system/mail-directory-sync.service', 0644, locals)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-directory-sync.timer', '/etc/systemd/system/mail-directory-sync.timer', 0644, locals)
+        subject.write_config
+      end
+    end
+
     context 'with the filter' do
       let(:key) { OpenSSL::PKey::RSA.generate(1024).to_pem }
 

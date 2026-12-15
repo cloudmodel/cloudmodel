@@ -1,0 +1,19 @@
+# Written by CloudModel. Takes mailboxes, addresses and aliases from the
+# directory into Dovecot's user file and Postfix' tables. At start it runs
+# before the mail server and, the directory not being reachable yet, uses
+# the last good copy on the mailbox volume; the timer fetches a fresh one.
+[Unit]
+Description=Mailboxes, addresses and aliases from the directory
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=postfix.service dovecot.service
+
+[Service]
+Type=oneshot
+ExecStart=<%= CloudModel::Services::Mail::DIRECTORY_SCRIPT %> <%= CloudModel::Services::Mail::DIRECTORY_CONFIG %>
+# 2: the directory did not answer, the last good copy is in place
+SuccessExitStatus=2
+# 1 at the very first start, before any copy exists: the fixed lists stay
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

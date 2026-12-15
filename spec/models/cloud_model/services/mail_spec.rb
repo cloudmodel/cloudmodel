@@ -150,6 +150,45 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'directory' do
+    it { expect(subject).to have_field(:directory_url).of_type(String) }
+    it { expect(subject).to have_field(:directory_token).of_type(String) }
+
+    it 'should be off without an address' do
+      subject.valid?
+      expect(subject.directory?).to eq false
+      expect(subject.directory_token).to be_nil
+      expect(subject.directory_token_digest).to be_nil
+    end
+
+    it 'should make a token once an address is set, and keep it' do
+      subject.directory_url = ' https://webmail.example.com/directory/export '
+      subject.valid?
+      token = subject.directory_token
+      expect(subject.directory_url).to eq 'https://webmail.example.com/directory/export'
+      expect(token).to match(/\A[A-Za-z0-9_-]{43}\z/)
+      subject.valid?
+      expect(subject.directory_token).to eq token
+      expect(subject.directory_token_digest).to eq Digest::SHA256.hexdigest(token)
+    end
+
+    it 'should want the directory over https' do
+      subject.directory_url = 'http://webmail.example.com/directory/export'
+      subject.valid?
+      expect(subject.errors[:directory_url]).not_to be_empty
+    end
+
+    it 'should hand the script the domains and where things are, never the token' do
+      subject.domains = %w[example.com]
+      subject.directory_url = 'https://webmail.example.com/directory/export'
+      subject.valid?
+      config = subject.directory_config
+      expect(config).to include url: 'https://webmail.example.com/directory/export', domains: %w[example.com], uid: 5000,
+                                token_file: '/etc/mail/directory/token', state_dir: '/var/vmail/.mail-directory'
+      expect(config.to_json).not_to include subject.directory_token
+    end
+  end
+
   describe 'effective_hostname' do
     it { expect(subject.effective_hostname).to eq 'mail.example.com' }
 

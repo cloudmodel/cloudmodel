@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Brings mailboxes, addresses and aliases from a directory export into the
+mail server: Dovecot's user file and Postfix' tables are written from the
+fixed lists of the service (rendered at deploy) plus the export.
+
+The export is fetched with a token; when it cannot be fetched the last good
+copy is used, so the mail server keeps working while the directory is down.
+An export that lost more than half of its entries is refused until
+<state_dir>/accept-next exists.
+
+Written by CloudModel; settings in the JSON file given as first argument.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+DOMAIN = re.compile(r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$')
+LOCAL = re.compile(r'^[a-z0-9](?:[a-z0-9._+-]*[a-z0-9_+-])?$')
+NO_PASSWORD = '{CRYPT}*'
+
+
+def address(value):
+    """The address in lower case, or None when it is none this server can write into a table."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    local, at, domain = value.partition('@')
+    if at and '@' not in domain and LOCAL.match(local) and DOMAIN.match(domain) and len(value) <= 254:
+        return value
+    return None
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def fetch(config):
+    with open(config['token_file']) as handle:
+        token = handle.read().strip()
+    request = urllib.request.Request(config['url'], headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=config.get('timeout', 15)) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def entries(export):
+    if not isinstance(export, dict) or export.get('version') != 1:
+        raise ValueError('not a directory export of version 1')
+    mailboxes, aliases = export.get('mailboxes'), export.get('aliases')
+    if not isinstance(mailboxes, list) or not isinstance(aliases, list):
+        raise ValueError('export without mailboxes or aliases')
+    return mailboxes, aliases
+
+
+def read_lines(path):
+    try:
+        with open(path) as handle:
+            return [line.rstrip('\n') for line in handle]
+    except FileNotFoundError:
+        return []
+
+
+def keys(lines, separator=None):
+    found = set()
+    for line in lines:
+        if line.strip() and not line.startswith('#'):
+            found.add(line.split(separator, 1)[0].strip().lower())
+    return found
+
+
+def build(config, export):
+    """The lines to add to each file, and what was left out."""
+    domains = set(config['domains'])
+    base = {name: read_lines(os.path.join(config['base_dir'], name)) for name in ('users', 'vmailbox', 'virtual', 'sender_login')}
+    taken = keys(base['users'], ':') | keys(base['vmailbox']) | keys(base['virtual'])
+    logins = keys(base['users'], ':')
+    senders = {}
+    for line in base['sender_login']:
+        if line.strip() and not line.startswith('#'):
+            sender, _, rest = line.partition(' ')
+            senders[sender.strip().lower()] = [login.strip() for login in rest.split(',') if login.strip()]
+    added = {'users': [], 'vmailbox': [], 'virtual': []}
+    skipped = []
+    uid = config['uid']
+
+    def home(box):
+        local, _, domain = box.partition('@')
+        return '%s/%s/%s' % (config['vmail_dir'], domain, local)
+
+    def local_address(value, what):
+        found = address(value)
+        if found is None or found.split('@', 1)[1] not in domains:
+            skipped.append('%s %r: not an address of this server' % (what, value))
+            return None
+        if found in taken:
+            skipped.append('%s %s: in use already' % (what, found))
+            return None
+        return found
+
+    mailboxes, aliases = entries(export)
+    for mailbox in mailboxes:
+        if not isinstance(mailbox, dict):
+            skipped.append('mailbox %r: not an entry' % (mailbox,))
+            continue
+        box = local_address(mailbox.get('address'), 'mailbox')
+        if box is None:
+            continue
+        taken.add(box)
+        added['vmailbox'].append('%s OK' % box)
+        owners = []
+        for owner in mailbox.get('owners') or []:
+            login = address(owner)
+            if login is None:
+                skipped.append('owner %r of %s: not an address' % (owner, box))
+            elif login != box and login in logins:
+                skipped.append('owner %s of %s: is a login already' % (login, box))
+            elif login not in owners:
+                owners.append(login)
+        added['users'].append('%s:%s:%d:%d::%s::' % (box, NO_PASSWORD, uid, uid, home(box)))
+        logins.add(box)
+        for login in owners:
+            if login != box:
+                added['users'].append('%s:%s:%d:%d::%s::userdb_user=%s userdb_home=%s' % (login, NO_PASSWORD, uid, uid, home(box), box, home(box)))
+                logins.add(login)
+        may_send = [box] + [login for login in owners if login != box]
+        senders[box] = may_send
+        for further in mailbox.get('addresses') or []:
+            extra = local_address(further, 'address of %s' % box)
+            if extra is not None:
+                taken.add(extra)
+                added['virtual'].append('%s %s' % (extra, box))
+                senders[extra] = may_send
+    for entry in aliases:
+        if not isinstance(entry, dict):
+            skipped.append('alias %r: not an entry' % (entry,))
+            continue
+        name = local_address(entry.get('address'), 'alias')
+        if name is None:
+            continue
+        targets = [target for target in (address(value) for value in entry.get('targets') or []) if target]
+        if not targets:
+            skipped.append('alias %s: leads nowhere' % name)
+            continue
+        taken.add(name)
+        added['virtual'].append('%s %s' % (name, ', '.join(targets)))
+
+    files = {name: base[name] + added[name] for name in added}
+    files['sender_login'] = ['# Sender address and the logins that may send under it.'] + ['%s %s' % (sender, ', '.join(who)) for sender, who in senders.items()]
+    return files, skipped
+
+
+def write(path, lines, mode, group=None):
+    content = '\n'.join(lines) + '\n'
+    try:
+        with open(path) as handle:
+            if handle.read() == content:
+                return False
+    except FileNotFoundError:
+        pass
+    temporary = path + '.new'
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), 'w') as handle:
+        handle.write(content)
+    os.chmod(temporary, mode)
+    if group is not None:
+        import grp
+        os.chown(temporary, 0, grp.getgrnam(group).gr_gid)
+    os.replace(temporary, path)
+    return True
+
+
+def main(config_path):
+    with open(config_path) as handle:
+        config = json.load(handle)
+    state_dir = config['state_dir']
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    last_path = os.path.join(state_dir, 'last.json')
+    accept_path = os.path.join(state_dir, 'accept-next')
+    try:
+        with open(last_path) as handle:
+            last = json.load(handle)
+    except (FileNotFoundError, ValueError):
+        last = None
+
+    export, fresh = None, False
+    try:
+        export = fetch(config)
+        mailboxes, aliases = entries(export)
+        count = len(mailboxes) + len(aliases)
+        if last is not None and not os.path.exists(accept_path):
+            before = len(last.get('mailboxes', [])) + len(last.get('aliases', []))
+            if before >= config.get('guard_from', 4) and count * 2 < before:
+                raise ValueError('export has %d entries, the last one had %d: refused (touch %s to accept it)' % (count, before, accept_path))
+        fresh = True
+    except Exception as error:  # the directory is down or sent something else
+        log('directory not taken: %s' % error)
+        export = last
+    if export is None:
+        log('no directory and no last copy: the fixed lists stay as they are')
+        return 1
+
+    files, skipped = build(config, export)
+    for line in skipped:
+        log('left out: ' + line)
+    changed = []
+    if write(config['users_file'], files['users'], 0o640, config.get('users_group')):
+        changed.append('users')
+    for table in ('vmailbox', 'virtual', 'sender_login'):
+        path = os.path.join(config['postfix_dir'], table)
+        if write(path, files[table], 0o644) or not os.path.exists(path + '.db'):
+            changed.append(table)
+            if config.get('postmap'):
+                subprocess.run([config['postmap'], path], check=True)
+    if fresh:
+        with open(last_path + '.new', 'w') as handle:
+            json.dump(export, handle)
+        os.replace(last_path + '.new', last_path)
+        if os.path.exists(accept_path):
+            os.remove(accept_path)
+    log('%s directory: %d mailboxes, %d aliases; changed: %s' % (
+        'fresh' if fresh else 'last good', len(export['mailboxes']), len(export['aliases']), ', '.join(changed) or 'nothing'))
+    return 0 if fresh else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1]))

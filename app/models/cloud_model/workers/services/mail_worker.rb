@@ -39,6 +39,8 @@ module CloudModel
           # into one of them and starts before Postfix has run once
           chroot! @guest.deploy_path, "postfix check", "Postfix does not accept its configuration"
 
+          write_directory_sync if @model.directory?
+
           write_certificate
           upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
           write_filter_config if @model.spam_filter
@@ -62,6 +64,11 @@ module CloudModel
           units.each do |unit|
             @host.exec "ln -sf /lib/systemd/system/#{unit}.service #{@guest.deploy_path.shellescape}/etc/systemd/system/multi-user.target.wants/"
           end
+          if @model.directory?
+            chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants /etc/systemd/system/multi-user.target.wants && " \
+              "ln -sf /etc/systemd/system/mail-directory-sync.timer /etc/systemd/system/timers.target.wants/ && " \
+              "ln -sf /etc/systemd/system/mail-directory-sync.service /etc/systemd/system/multi-user.target.wants/", "Failed to enable the directory sync"
+          end
         end
 
         # The systemd units of the service. ClamAV starts with the signatures
@@ -76,6 +83,27 @@ module CloudModel
         end
 
         private
+
+        # Mailboxes, addresses and aliases from a directory: the fixed lists
+        # as just rendered are kept as the base, the script adds what the
+        # directory says on top of them, at start (from the last good copy
+        # when the directory is not up yet) and by its timer.
+        def write_directory_sync
+          mail = CloudModel::Services::Mail
+          comment_sub_step "Config directory sync from #{@model.directory_url}"
+          locals = { guest: @guest, model: @model }
+          chroot! @guest.deploy_path, "command -v python3 >/dev/null || (export DEBIAN_FRONTEND=noninteractive; apt-get install -y python3)", "Failed to install python3 for the directory sync"
+          render_to_guest "/cloud_model/guest/etc/dovecot/users", "#{mail::DIRECTORY_BASE_DIR}/users", 0600, locals
+          TABLES.each do |table|
+            render_to_guest "/cloud_model/guest/etc/postfix/#{table}", "#{mail::DIRECTORY_BASE_DIR}/#{table}", 0600, locals
+          end
+          upload_to_guest JSON.pretty_generate(@model.directory_config) + "\n", mail::DIRECTORY_CONFIG, "0600"
+          upload_to_guest "#{@model.directory_token}\n", mail::DIRECTORY_TOKEN_FILE, "0600"
+          chroot! @guest.deploy_path, "chmod 700 #{mail::DIRECTORY_DIR} #{mail::DIRECTORY_BASE_DIR}", "Failed to protect the directory settings"
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-directory-sync", mail::DIRECTORY_SCRIPT, 0755, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.service", "/etc/systemd/system/mail-directory-sync.service", 0644, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.timer", "/etc/systemd/system/mail-directory-sync.timer", 0644, locals
+        end
 
         def write_filter_config
           if @model.generate_dkim_keys
