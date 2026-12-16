@@ -6,7 +6,8 @@ require 'open3'
 # Runs the script of the guest for real, against a directory served from
 # this process and files in a temporary directory.
 RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :view do
-  python = `command -v python3`.strip
+  # found by walking PATH: `command` is a shell builtin and no program everywhere
+  python = ENV['PATH'].to_s.split(File::PATH_SEPARATOR).map { |dir| File.join(dir, 'python3') }.detect { |file| File.executable?(file) }
 
   before(:all) do
     # The examples get copies of these variables, so what they change
@@ -58,7 +59,7 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
   end
 
   before do
-    skip 'python3 is not installed' if python.empty?
+    skip 'python3 is not installed' unless python
     %w[base state postfix].each { |sub| Dir.mkdir "#{dir}/#{sub}" }
     File.write "#{dir}/token", "s3cret\n"
     File.write "#{dir}/base/users", "fixed@example.com:{PBKDF2}hash:5000:5000::/var/vmail/example.com/fixed::\n"
@@ -75,8 +76,10 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
 
   after { FileUtils.remove_entry dir }
 
+  define_method(:python) { python }
+
   def run_sync
-    out, status = Open3.capture2e(`command -v python3`.strip, script, "#{dir}/config.json")
+    out, status = Open3.capture2e(python, script, "#{dir}/config.json")
     [out, status.exitstatus]
   end
 
