@@ -8,6 +8,10 @@ copy is used, so the mail server keeps working while the directory is down.
 An export that lost more than half of its entries is refused until
 <state_dir>/accept-next exists.
 
+The export may carry app passwords: hashes a login of the directory may
+log in with besides its token. Each login has as many as there are password
+files; the n-th hash of a login goes into the n-th file.
+
 Written by CloudModel; settings in the JSON file given as first argument.
 """
 import json
@@ -20,6 +24,8 @@ import urllib.request
 DOMAIN = re.compile(r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$')
 LOCAL = re.compile(r'^[a-z0-9](?:[a-z0-9._+-]*[a-z0-9_+-])?$')
 NO_PASSWORD = '{CRYPT}*'
+# a salted PBKDF2 hash in Dovecot's notation, and nothing else: the line is written into a password file
+PASSWORD_HASH = re.compile(r'^\{PBKDF2\}\$1\$[0-9a-f]{16,64}\$[0-9]{4,7}\$[0-9a-f]{40}$')
 
 
 def address(value):
@@ -82,6 +88,7 @@ def build(config, export):
             sender, _, rest = line.partition(' ')
             senders[sender.strip().lower()] = [login.strip() for login in rest.split(',') if login.strip()]
     added = {'users': [], 'vmailbox': [], 'virtual': []}
+    directory_logins = set()
     skipped = []
     uid = config['uid']
 
@@ -120,10 +127,12 @@ def build(config, export):
                 owners.append(login)
         added['users'].append('%s:%s:%d:%d::%s::' % (box, NO_PASSWORD, uid, uid, home(box)))
         logins.add(box)
+        directory_logins.add(box)
         for login in owners:
             if login != box:
                 added['users'].append('%s:%s:%d:%d::%s::userdb_user=%s userdb_home=%s' % (login, NO_PASSWORD, uid, uid, home(box), box, home(box)))
                 logins.add(login)
+                directory_logins.add(login)
         may_send = [box] + [login for login in owners if login != box]
         senders[box] = may_send
         for further in mailbox.get('addresses') or []:
@@ -146,13 +155,33 @@ def build(config, export):
         taken.add(name)
         added['virtual'].append('%s %s' % (name, ', '.join(targets)))
 
+    # App passwords: only for logins the directory itself brought, never for
+    # one of the fixed lists, and only what is a hash. A hash is never logged.
+    slots = [[] for _ in config.get('app_password_files') or []]
+    seen = set()
+    for entry in export.get('app_passwords') or []:
+        login = address(entry.get('login')) if isinstance(entry, dict) else None
+        if login is None or login not in directory_logins or login in seen:
+            skipped.append('app passwords of %r: not a login of the directory' % ((entry.get('login') if isinstance(entry, dict) else entry),))
+            continue
+        seen.add(login)
+        given = entry.get('hashes') or []
+        hashes = [value for value in given if isinstance(value, str) and PASSWORD_HASH.match(value)]
+        if len(hashes) != len(given):
+            skipped.append('app passwords of %s: %d that are no hash' % (login, len(given) - len(hashes)))
+        if len(hashes) > len(slots):
+            skipped.append('app passwords of %s: %d more than the %d this server takes' % (login, len(hashes) - len(slots), len(slots)))
+        for slot, value in zip(slots, hashes):
+            slot.append('%s:%s' % (login, value))
+
     files = {name: base[name] + added[name] for name in added}
+    files['app_passwords'] = slots
     files['sender_login'] = ['# Sender address and the logins that may send under it.'] + ['%s %s' % (sender, ', '.join(who)) for sender, who in senders.items()]
     return files, skipped
 
 
 def write(path, lines, mode, group=None):
-    content = '\n'.join(lines) + '\n'
+    content = '\n'.join(lines) + '\n' if lines else ''
     try:
         with open(path) as handle:
             if handle.read() == content:
@@ -206,6 +235,9 @@ def main(config_path):
     changed = []
     if write(config['users_file'], files['users'], 0o640, config.get('users_group')):
         changed.append('users')
+    for path, lines in zip(config.get('app_password_files') or [], files['app_passwords']):
+        if write(path, lines, 0o640, config.get('users_group')) and 'app passwords' not in changed:
+            changed.append('app passwords')
     for table in ('vmailbox', 'virtual', 'sender_login'):
         path = os.path.join(config['postfix_dir'], table)
         if write(path, files[table], 0o644) or not os.path.exists(path + '.db'):
@@ -213,13 +245,16 @@ def main(config_path):
             if config.get('postmap'):
                 subprocess.run([config['postmap'], path], check=True)
     if fresh:
-        with open(last_path + '.new', 'w') as handle:
+        # the copy holds password hashes: for root only
+        with open(os.open(last_path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as handle:
             json.dump(export, handle)
+        os.chmod(last_path + '.new', 0o600)
         os.replace(last_path + '.new', last_path)
         if os.path.exists(accept_path):
             os.remove(accept_path)
-    log('%s directory: %d mailboxes, %d aliases; changed: %s' % (
-        'fresh' if fresh else 'last good', len(export['mailboxes']), len(export['aliases']), ', '.join(changed) or 'nothing'))
+    log('%s directory: %d mailboxes, %d aliases, %d app passwords; changed: %s' % (
+        'fresh' if fresh else 'last good', len(export['mailboxes']), len(export['aliases']),
+        sum(len(lines) for lines in files['app_passwords']), ', '.join(changed) or 'nothing'))
     return 0 if fresh else 2
 
 

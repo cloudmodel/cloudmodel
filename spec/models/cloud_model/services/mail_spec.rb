@@ -196,6 +196,7 @@ describe CloudModel::Services::Mail do
       expect(config).to include url: 'https://webmail.example.com/directory/export', domains: %w[example.com], uid: 5000,
                                 token_file: '/etc/mail/directory/token', state_dir: '/var/vmail/.mail-directory'
       expect(config.to_json).not_to include subject.directory_token
+      expect(config[:app_password_files]).to eq (1..5).map { |slot| "/etc/dovecot/app-passwords.#{slot}" }
     end
   end
 

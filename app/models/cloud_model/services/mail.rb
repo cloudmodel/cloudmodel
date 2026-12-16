@@ -186,6 +186,11 @@ module CloudModel
       DIRECTORY_STATE_DIR = "#{VMAIL_DIR}/.mail-directory".freeze
       # Minutes between two fetches.
       DIRECTORY_INTERVAL = 5
+      # App passwords a login of the directory can have besides its token:
+      # Dovecot has one password per name and file, so there is a file per
+      # password, asked one after the other.
+      APP_PASSWORD_SLOTS = 5
+      APP_PASSWORD_FILE = '/etc/dovecot/app-passwords.%d'.freeze
 
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
@@ -279,11 +284,17 @@ module CloudModel
       end
 
       # @return [Hash] the settings of the script in the guest
+      # @return [Array<String>] the password files of the app passwords
+      def self.app_password_files
+        (1..APP_PASSWORD_SLOTS).map { |slot| APP_PASSWORD_FILE % slot }
+      end
+
       def directory_config
         {
           url: directory_url, token_file: DIRECTORY_TOKEN_FILE, domains: domains, uid: VMAIL_UID, vmail_dir: VMAIL_DIR,
           base_dir: DIRECTORY_BASE_DIR, state_dir: DIRECTORY_STATE_DIR, users_file: '/etc/dovecot/users', users_group: 'dovecot',
-          postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4
+          postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4,
+          app_password_files: self.class.app_password_files
         }
       end
 

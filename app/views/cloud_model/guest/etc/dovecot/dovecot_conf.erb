@@ -30,6 +30,18 @@ auth_mechanisms {
 <% end -%>
 }
 
+<% if model.directory? -%>
+# App passwords from the directory: a login may have several, one per file.
+# They are asked before the user file, which leads a login to its mailbox
+# and with that changes the name the files after it are asked for.
+<% CloudModel::Services::Mail.app_password_files.each_with_index do |file, index| -%>
+passdb app<%= index + 1 %> {
+  driver = passwd-file
+  passwd_file_path = <%= file %>
+}
+<% end -%>
+
+<% end -%>
 passdb passwd-file {
   passwd_file_path = /etc/dovecot/users
 }

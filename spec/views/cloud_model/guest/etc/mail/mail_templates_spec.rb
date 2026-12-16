@@ -31,6 +31,19 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf).to include "postmaster_address = postmaster@example.com\n"
     end
 
+    it 'asks no app password file without a directory' do
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'app-passwords'
+    end
+
+    it 'asks the app password files of a directory before the user file' do
+      model.directory_url = 'https://webmail.example.com/directory/export'
+      conf = render_template('dovecot/dovecot_conf')
+      (1..5).each do |slot|
+        expect(conf).to include "passdb app#{slot} {\n  driver = passwd-file\n  passwd_file_path = /etc/dovecot/app-passwords.#{slot}\n}\n"
+      end
+      expect(conf.index('passdb app5 {')).to be < conf.index("passdb passwd-file {\n  passwd_file_path = /etc/dovecot/users")
+    end
+
     it 'gives Postfix the sockets for delivery and for logins' do
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).to include "unix_listener /var/spool/postfix/private/dovecot-lmtp {"

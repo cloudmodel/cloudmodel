@@ -69,7 +69,8 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
     File.write "#{dir}/config.json", {
       url: "http://127.0.0.1:#{@port}/export", token_file: "#{dir}/token", domains: %w[example.com], uid: 5000,
       vmail_dir: '/var/vmail', base_dir: "#{dir}/base", state_dir: "#{dir}/state", users_file: "#{dir}/users",
-      postfix_dir: "#{dir}/postfix", postmap: nil, timeout: 5, guard_from: 4
+      postfix_dir: "#{dir}/postfix", postmap: nil, timeout: 5, guard_from: 4,
+      app_password_files: (1..3).map { |slot| "#{dir}/app-passwords.#{slot}" }
     }.to_json
     @state[:export] = export
   end
@@ -85,6 +86,61 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
 
   def lines name
     File.read("#{dir}/#{name}").lines.map(&:chomp)
+  end
+
+  describe 'app passwords' do
+    def hash_of(seed)
+      "{PBKDF2}$1$#{seed * 32}$100000$#{seed * 40}"
+    end
+
+    it 'puts the n-th password of a login into the n-th file, for the logins of the directory only' do
+      @state[:export] = export.merge(app_passwords: [
+        { login: 'Ada.L@login.example', hashes: [hash_of('a'), hash_of('b')] },
+        { login: 'grace@login.example', hashes: [hash_of('c')] },
+        { login: 'fixed@example.com', hashes: [hash_of('d')] },
+        { login: 'stranger@login.example', hashes: [hash_of('e')] }
+      ])
+
+      out, status = run_sync
+
+      expect(status).to eq(0), out
+      expect(lines('app-passwords.1')).to eq ["ada.l@login.example:#{hash_of('a')}", "grace@login.example:#{hash_of('c')}"]
+      expect(lines('app-passwords.2')).to eq ["ada.l@login.example:#{hash_of('b')}"]
+      expect(lines('app-passwords.3')).to eq []
+      expect(File.stat("#{dir}/app-passwords.1").mode & 0777).to eq 0640
+      expect(out).to include "left out: app passwords of 'fixed@example.com': not a login of the directory"
+      expect(out).to include '3 app passwords; changed: users, app passwords'
+    end
+
+    it 'takes nothing that is no hash and no more than it has files for, and logs no hash' do
+      injected = "#{hash_of('f')}\nroot:{PLAIN}x"
+      @state[:export] = export.merge(app_passwords: [
+        { login: 'ada.l@login.example', hashes: ['{PLAIN}secret', injected, nil, hash_of('a'), hash_of('b'), hash_of('c'), hash_of('d')] }
+      ])
+
+      out, status = run_sync
+
+      expect(status).to eq(0), out
+      expect((1..3).flat_map { |slot| lines("app-passwords.#{slot}") }).to eq %w[a b c].map { |seed| "ada.l@login.example:#{hash_of(seed)}" }
+      expect(out).to include 'app passwords of ada.l@login.example: 3 that are no hash', '1 more than the 3 this server takes'
+      expect(out).not_to include 'PBKDF2', 'secret'
+    end
+
+    it 'empties the files when the passwords are gone, and keeps them from the last copy while the directory is down' do
+      @state[:export] = export.merge(app_passwords: [{ login: 'grace@login.example', hashes: [hash_of('c')] }])
+      run_sync
+      expect(File.stat("#{dir}/state/last.json").mode & 0777).to eq 0600
+
+      @state[:export] = nil
+      File.delete "#{dir}/app-passwords.1"
+      out, status = run_sync
+      expect(status).to eq(2), out
+      expect(lines('app-passwords.1')).to eq ["grace@login.example:#{hash_of('c')}"]
+
+      @state[:export] = export
+      run_sync
+      expect(lines('app-passwords.1')).to eq []
+    end
   end
 
   it 'adds the mailboxes with a line per owner that leads the login into the mailbox' do

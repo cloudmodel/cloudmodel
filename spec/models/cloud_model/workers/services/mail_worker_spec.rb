@@ -115,6 +115,13 @@ describe CloudModel::Workers::Services::MailWorker do
         subject.write_config
       end
 
+      it 'should put the empty app password files where Dovecot reads them' do
+        files = (1..5).map { |slot| "/etc/dovecot/app-passwords.#{slot}" }
+        files.each { |file| expect(subject).to receive(:upload_to_guest).with('', file, '0640') }
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "chgrp dovecot #{files.join(' ')}", anything)
+        subject.write_config
+      end
+
       it 'should install the script with its unit and timer, and python3 where it is missing' do
         locals = { guest: guest, model: model }
         expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /command -v python3 .*apt-get install -y python3/, anything)

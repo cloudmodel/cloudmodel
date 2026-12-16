@@ -99,6 +99,9 @@ module CloudModel
           end
           upload_to_guest JSON.pretty_generate(@model.directory_config) + "\n", mail::DIRECTORY_CONFIG, "0600"
           upload_to_guest "#{@model.directory_token}\n", mail::DIRECTORY_TOKEN_FILE, "0600"
+          # Dovecot asks these files at every password login: they are there from the start, empty until the sync fills them
+          mail.app_password_files.each { |file| upload_to_guest "", file, "0640" }
+          chroot! @guest.deploy_path, "chgrp dovecot #{mail.app_password_files.join(' ')}", "Failed to hand the app password files to Dovecot"
           chroot! @guest.deploy_path, "chmod 700 #{mail::DIRECTORY_DIR} #{mail::DIRECTORY_BASE_DIR}", "Failed to protect the directory settings"
           render_to_guest "/cloud_model/guest/usr/local/sbin/mail-directory-sync", mail::DIRECTORY_SCRIPT, 0755, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.service", "/etc/systemd/system/mail-directory-sync.service", 0644, locals
