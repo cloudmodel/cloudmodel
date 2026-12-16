@@ -375,7 +375,13 @@ module CloudModel
       # receivers to treat what fails as junk and to report to the postmaster.
       # @return [Array<Hash>] `:name`, `:type`, `:value`
       def dns_records
-        domains.flat_map do |domain|
+        return [] if domains.blank?
+
+        # Receivers also check the name the server greets with (HELO): it
+        # sends as itself only, from its own address.
+        helo = effective_hostname.to_s.downcase
+        host_records = helo.blank? || domains.include?(helo) ? [] : [{ name: helo, type: 'TXT', value: 'v=spf1 a -all' }]
+        host_records + domains.flat_map do |domain|
           records = [
             { name: domain, type: 'MX', value: "10 #{effective_hostname}." },
             { name: domain, type: 'TXT', value: 'v=spf1 mx -all' }

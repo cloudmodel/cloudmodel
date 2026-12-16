@@ -134,7 +134,17 @@ describe CloudModel::Services::Mail do
       expect(records).to include(name: 'example.com', type: 'MX', value: '10 mail.example.com.')
       expect(records).to include(name: 'example.org', type: 'TXT', value: 'v=spf1 mx -all')
       expect(records).to include(name: '_dmarc.example.org', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:postmaster@example.org')
-      expect(records.size).to eq 6
+      expect(records.size).to eq 7
+    end
+
+    it 'should let the host name the server greets with send as itself, once' do
+      subject.domains = %w[example.com example.org]
+      expect(subject.dns_records.select { |r| r[:name] == 'mail.example.com' }).to eq [{ name: 'mail.example.com', type: 'TXT', value: 'v=spf1 a -all' }]
+    end
+
+    it 'should leave the host name out where it is a mail domain itself' do
+      subject.domains = %w[mail.example.com]
+      expect(subject.dns_records.select { |r| r[:type] == 'TXT' && r[:value].start_with?('v=spf1') }).to eq [{ name: 'mail.example.com', type: 'TXT', value: 'v=spf1 mx -all' }]
     end
 
     it 'should carry the DKIM record of a domain with a key' do
