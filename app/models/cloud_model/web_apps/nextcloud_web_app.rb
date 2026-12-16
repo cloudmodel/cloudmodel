@@ -220,7 +220,10 @@ module CloudModel
           "--scope=#{oidc_scopes}",
           "--mapping-uid=#{oidc_uid_claim}",
           "--unique-uid=#{oidc_unique_uid ? 1 : 0}",
-          "--check-bearer=#{oidc_bearer ? 1 : 0}"
+          "--check-bearer=#{oidc_bearer ? 1 : 0}",
+          # On logout the provider is shown the user's token, so it can tell
+          # the request comes from this instance and end what it issued to it.
+          '--send-id-token-hint=1'
         ]
       end
 

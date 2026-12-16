@@ -90,7 +90,8 @@ describe CloudModel::WebApps::NextcloudWebApp do
       expect(app.oidc_provider_arguments).to eq [
         'example', '--clientid=cloud', '--clientsecret=s3cret',
         '--discoveryuri=https://auth.example.com/.well-known/openid-configuration',
-        '--scope=openid email profile', '--mapping-uid=account', '--unique-uid=0', '--check-bearer=1'
+        '--scope=openid email profile', '--mapping-uid=account', '--unique-uid=0', '--check-bearer=1',
+        '--send-id-token-hint=1'
       ]
     end
   end
