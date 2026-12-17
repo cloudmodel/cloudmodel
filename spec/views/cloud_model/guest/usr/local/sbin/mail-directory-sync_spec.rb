@@ -224,6 +224,56 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
     end
   end
 
+  describe 'the size of a mailbox' do
+    def with_quota(on)
+      config = JSON.parse(File.read("#{dir}/config.json")).merge('quota' => on)
+      File.write "#{dir}/config.json", config.to_json
+    end
+
+    before do
+      @state[:export] = export.merge(mailboxes: [
+        export[:mailboxes][0].merge(quota: 5 * (2**30)),
+        export[:mailboxes][1].merge(quota: 0),
+        { address: 'odd@example.com', owners: ['odd@login.example'], quota: '5G' },
+        { address: 'neg@example.com', owners: [], quota: -1 },
+        { address: 'plain@example.com', owners: [] }
+      ])
+    end
+
+    it 'is written on the line of the mailbox and on the line of every owner, since each of them is a way in' do
+      with_quota(true)
+      out, status = run_sync
+      expect(status).to eq(0), out
+
+      users = lines('users')
+      expect(users).to include("ada@example.com:{CRYPT}*:5000:5000::/var/vmail/example.com/ada::userdb_quota_storage_size=#{5 * (2**30)}")
+      expect(users).to include("ada.l@login.example:{CRYPT}*:5000:5000::/var/vmail/example.com/ada::userdb_user=ada@example.com userdb_home=/var/vmail/example.com/ada userdb_quota_storage_size=#{5 * (2**30)}")
+      # nought is no limit, said out loud
+      expect(users).to include('team@example.com:{CRYPT}*:5000:5000::/var/vmail/example.com/team::userdb_quota_storage_size=0')
+      expect(users).to include('grace@login.example:{CRYPT}*:5000:5000::/var/vmail/example.com/team::userdb_user=team@example.com userdb_home=/var/vmail/example.com/team userdb_quota_storage_size=0')
+    end
+
+    it 'is the one of the server where the directory names none or names nonsense' do
+      with_quota(true)
+      out, status = run_sync
+      expect(status).to eq(0), out
+
+      users = lines('users')
+      expect(users).to include('plain@example.com:{CRYPT}*:5000:5000::/var/vmail/example.com/plain::')
+      expect(users).to include('odd@example.com:{CRYPT}*:5000:5000::/var/vmail/example.com/odd::')
+      expect(users).to include('neg@example.com:{CRYPT}*:5000:5000::/var/vmail/example.com/neg::')
+      expect(out).to match(/quota .* of odd@example.com: not a size/)
+    end
+
+    it 'is left out where the server counts no sizes: Dovecot would not know the word' do
+      with_quota(false)
+      out, status = run_sync
+      expect(status).to eq(0), out
+
+      expect(File.read("#{dir}/users")).not_to include('quota')
+    end
+  end
+
   it 'adds the mailboxes with a line per owner that leads the login into the mailbox' do
     out, status = run_sync
     expect(status).to eq(0), out

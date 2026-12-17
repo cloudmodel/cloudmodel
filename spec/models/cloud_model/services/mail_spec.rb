@@ -101,6 +101,45 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'mailbox quota' do
+    it 'is none unless a size is given' do
+      expect(subject.mailbox_quota).to be_nil
+      expect(subject.quota?).to eq false
+    end
+
+    it 'takes a size as a number of bytes or as a string with a unit' do
+      subject.mailbox_quota = '10G'
+      expect(subject.mailbox_quota).to eq 10 * (2**30)
+      expect(subject.quota?).to eq true
+      subject.mailbox_quota = 5_000_000
+      expect(subject.mailbox_quota).to eq 5_000_000
+    end
+
+    it 'is none again when the field is emptied' do
+      subject.mailbox_quota = '10G'
+      subject.mailbox_quota = ''
+      expect(subject.mailbox_quota).to be_nil
+    end
+
+    it 'refuses what is no size' do
+      subject.mailbox_quota = 'plenty'
+      subject.valid?
+      expect(subject.errors[:mailbox_quota]).not_to be_empty
+      expect(subject.mailbox_quota).to be_nil
+    end
+
+    it 'gives the trash a tenth more, so that a full mailbox can still be emptied' do
+      subject.mailbox_quota = '10G'
+      expect(subject.trash_quota_extra).to eq 2**30
+    end
+
+    it 'tells the directory sync whether mailboxes have a size' do
+      expect(subject.directory_config[:quota]).to eq false
+      subject.mailbox_quota = '1G'
+      expect(subject.directory_config[:quota]).to eq true
+    end
+  end
+
   describe 'DKIM keys' do
     let(:key) { OpenSSL::PKey::RSA.generate(1024) }
 

@@ -50,6 +50,8 @@ module CloudModel
     # Needs Dovecot 2.4 and its configuration syntax: the guest OS must be
     # one of {OS_VERSIONS}.
     class Mail < Base
+      include CloudModel::Mixins::AcceptSizeStrings
+
       # @!attribute [rw] hostname
       #   @return [String, nil] name the server greets with and its
       #     certificate is for; blank uses the guest's external hostname
@@ -120,6 +122,12 @@ module CloudModel
       #   @return [Boolean] let users keep Sieve scripts of their own and
       #     manage them over ManageSieve
       field :user_rules, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] mailbox_quota
+      #   @return [Integer, nil] how much mail a mailbox may hold, in bytes;
+      #     nil counts nothing. Takes a string with a unit ("10G"). A
+      #     mailbox of the directory may name a size of its own.
+      field :mailbox_quota, type: Integer, default: nil
 
       # @!attribute [rw] login_ban
       #   @return [Boolean] shut addresses that keep failing to log in out
@@ -243,6 +251,7 @@ module CloudModel
       validate :password_hashes_must_belong_to_mailboxes
       validate :guest_os_must_ship_dovecot_2_4
       validate :guest_must_have_a_hostname
+      validate :mailbox_quota_must_be_a_size
 
       def kind
         :mail
@@ -302,6 +311,26 @@ module CloudModel
         Digest::SHA256.hexdigest(directory_token) if directory_token.present?
       end
 
+      # @param size [String, Numeric, nil] bytes, or a number with a unit; blank for none
+      def mailbox_quota= size
+        @mailbox_quota_unreadable = false
+        self[:mailbox_quota] = size.blank? ? nil : accept_size_string_parser(size)
+      rescue RuntimeError
+        @mailbox_quota_unreadable = true
+        self[:mailbox_quota] = nil
+      end
+
+      # @return [Boolean] whether the size of mailboxes is counted and limited
+      def quota?
+        mailbox_quota.to_i > 0
+      end
+
+      # @return [Integer] what the trash may hold beyond the size of the
+      #   mailbox: who is full must still be able to throw mail away
+      def trash_quota_extra
+        mailbox_quota.to_i / 10
+      end
+
       # @return [Hash] the settings of the script in the guest
       # @return [Array<String>] the password files of the app passwords
       def self.app_password_files
@@ -314,7 +343,8 @@ module CloudModel
           base_dir: DIRECTORY_BASE_DIR, state_dir: DIRECTORY_STATE_DIR, users_file: '/etc/dovecot/users', users_group: 'dovecot',
           postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4,
           app_password_files: self.class.app_password_files,
-          shared_map_file: SHARED_MAP_FILE, shared_map_group: VMAIL_USER
+          shared_map_file: SHARED_MAP_FILE, shared_map_group: VMAIL_USER,
+          quota: quota?
         }
       end
 
@@ -569,6 +599,10 @@ module CloudModel
         return if os.blank? || OS_VERSIONS.include?(CloudModel::ComponentPlatforms.os_key(os))
 
         errors.add :base, :mail_needs_dovecot_2_4, os: os, oses: OS_VERSIONS.join(', ')
+      end
+
+      def mailbox_quota_must_be_a_size
+        errors.add :mailbox_quota, :format if @mailbox_quota_unreadable || (mailbox_quota && mailbox_quota <= 0)
       end
 
       def guest_must_have_a_hostname

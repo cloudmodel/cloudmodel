@@ -140,6 +140,9 @@ namespace inbox {
   mailbox Trash {
     special_use = \Trash
     auto = subscribe
+<% if model.quota? -%>
+    quota_storage_extra = <%= model.trash_quota_extra %>
+<% end -%>
   }
   mailbox Junk {
     special_use = \Junk
@@ -150,6 +153,38 @@ namespace inbox {
     auto = subscribe
   }
 }
+<% if model.quota? -%>
+
+# How much mail a mailbox may hold: counted by Dovecot itself, shown to mail
+# programs, and asked by Postfix before it takes a mail, so that a full
+# mailbox refuses at the door instead of sending a bounce later. A line of
+# the user file may name another size for its mailbox.
+mail_plugins {
+  quota = yes
+}
+protocol imap {
+  mail_plugins {
+    imap_quota = yes
+  }
+}
+quota "Mailbox" {
+  driver = count
+}
+quota_storage_size = <%= model.mailbox_quota %>
+
+service quota-status {
+  executable = quota-status -p postfix
+  unix_listener /var/spool/postfix/private/quota-status {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+# An address Dovecot does not know (an alias, a list) is Postfix's to judge.
+quota_status_nouser = DUNNO
+quota_status_success = DUNNO
+quota_status_overquota = "552 5.2.2 Mailbox is full"
+<% end -%>
 <% if model.directory? -%>
 
 # Mailboxes the directory shares with further logins: a member finds such a

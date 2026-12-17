@@ -134,12 +134,20 @@ def build(config, export):
                 skipped.append('owner %s of %s: is a login already' % (login, box))
             elif login not in owners:
                 owners.append(login)
-        added['users'].append('%s:%s:%d:%d::%s::' % (box, NO_PASSWORD, uid, uid, home(box)))
+        # a size of its own for this mailbox, on every line that leads into it; only where the server counts sizes
+        size = mailbox.get('quota')
+        quota = ''
+        if size is not None and config.get('quota'):
+            if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+                quota = 'userdb_quota_storage_size=%d' % size
+            else:
+                skipped.append('quota %r of %s: not a size' % (size, box))
+        added['users'].append('%s:%s:%d:%d::%s::%s' % (box, NO_PASSWORD, uid, uid, home(box), quota))
         logins.add(box)
         directory_logins.add(box)
         for login in owners:
             if login != box:
-                added['users'].append('%s:%s:%d:%d::%s::userdb_user=%s userdb_home=%s' % (login, NO_PASSWORD, uid, uid, home(box), box, home(box)))
+                added['users'].append('%s:%s:%d:%d::%s::userdb_user=%s userdb_home=%s%s' % (login, NO_PASSWORD, uid, uid, home(box), box, home(box), ' ' + quota if quota else ''))
                 logins.add(login)
                 directory_logins.add(login)
         wanted.append((box, owners, mailbox.get('members') or []))

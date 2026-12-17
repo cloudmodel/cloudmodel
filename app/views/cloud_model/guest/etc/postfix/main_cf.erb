@@ -47,7 +47,7 @@ smtpd_sasl_security_options = noanonymous
 smtpd_sender_login_maps = hash:/etc/postfix/sender_login
 
 smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
-smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain<%= ', check_policy_service unix:private/quota-status' if model.quota? %>
 <% if model.spam_filter -%>
 
 # Every message passes the filter (rspamd) before it is taken: checks for

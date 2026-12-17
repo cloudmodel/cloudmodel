@@ -86,6 +86,33 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the size of a mailbox' do
+    it 'is not counted unless the service names one' do
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/quota/)
+      expect(render_template('postfix/main_cf')).not_to match(/quota/)
+    end
+
+    it 'is counted by Dovecot and shown to mail programs' do
+      model.mailbox_quota = '10G'
+      conf = render_template('dovecot/dovecot_conf')
+
+      expect(conf).to match(/^mail_plugins \{\n  quota = yes\n\}/)
+      expect(conf).to match(/^protocol imap \{\n  mail_plugins \{\n    imap_quota = yes\n  \}\n\}/)
+      expect(conf).to match(/^quota "Mailbox" \{\n  driver = count\n\}/)
+      expect(conf).to include "quota_storage_size = #{10 * (2**30)}\n"
+      expect(conf).to match(/mailbox Trash \{\n    special_use = \\Trash\n    auto = subscribe\n    quota_storage_extra = #{2**30}\n/)
+    end
+
+    it 'has Postfix ask before it takes mail, and never refuses for an address Dovecot does not know' do
+      model.mailbox_quota = '10G'
+      conf = render_template('dovecot/dovecot_conf')
+
+      expect(conf).to match(%r{^service quota-status \{\n  executable = quota-status -p postfix\n  unix_listener /var/spool/postfix/private/quota-status \{\n    mode = 0660\n    user = postfix\n    group = postfix\n})
+      expect(conf).to include "quota_status_nouser = DUNNO\n", "quota_status_success = DUNNO\n", %(quota_status_overquota = "552 5.2.2 Mailbox is full"\n)
+      expect(render_template('postfix/main_cf')).to include "smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain, check_policy_service unix:private/quota-status\n"
+    end
+  end
+
   describe 'users' do
     it 'lists every mailbox with its home and a password field' do
       lines = render_template('dovecot/users').lines.map(&:chomp)
