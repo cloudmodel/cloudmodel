@@ -1,12 +1,12 @@
 module CloudModel
   module Workers
     module Components
-      # Component worker that installs Dovecot (IMAP, LMTP and Sieve) into a guest
+      # Component worker that installs Dovecot (IMAP, LMTP, Sieve and ManageSieve) into a guest
       # template chroot and creates the system user that owns the mailboxes,
       # so the {Services::Mail} worker only has to render the configuration.
       class DovecotComponentWorker < BaseComponentWorker
         def build build_path
-          chroot! build_path, "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install dovecot-imapd dovecot-lmtpd dovecot-sieve -y", "Failed to install dovecot"
+          chroot! build_path, "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install dovecot-imapd dovecot-lmtpd dovecot-sieve dovecot-managesieved -y", "Failed to install dovecot"
 
           user = CloudModel::Services::Mail::VMAIL_USER
           uid = CloudModel::Services::Mail::VMAIL_UID

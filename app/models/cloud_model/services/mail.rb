@@ -37,6 +37,12 @@ module CloudModel
     # the greylist) lives in a Redis of the guest and starts anew with every
     # deploy unless `/var/lib/redis` is a data volume.
     #
+    # Rules of the users ({#user_rules}, off by default): everybody may keep
+    # Sieve scripts for the own mailbox (filing, an absence note), stored
+    # next to the mail and run when mail is delivered, after the junk rule.
+    # They are managed over ManageSieve ({SIEVE_PORT}, STARTTLS) with the
+    # same logins as IMAP.
+    #
     # {#dns_records} lists what the DNS of each domain has to say (MX, SPF,
     # DKIM, DMARC) before the world accepts its mail; setting the records
     # is not done here.
@@ -109,6 +115,11 @@ module CloudModel
       # @!attribute [rw] virus_scan
       #   @return [Boolean] show attachments to ClamAV; a message with a virus is refused
       field :virus_scan, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] user_rules
+      #   @return [Boolean] let users keep Sieve scripts of their own and
+      #     manage them over ManageSieve
+      field :user_rules, type: Mongoid::Boolean, default: false
 
       # @!attribute [rw] login_ban
       #   @return [Boolean] shut addresses that keep failing to log in out
@@ -196,6 +207,7 @@ module CloudModel
       SUBMISSION_PORT = 587
       SUBMISSIONS_PORT = 465
       IMAPS_PORT = 993
+      SIEVE_PORT = 4190
 
       # A domain or an address as they may appear in a configuration file:
       # no blanks, no characters with a meaning in a Postfix table, a
@@ -246,7 +258,9 @@ module CloudModel
       end
 
       def used_ports
-        [[SMTP_PORT, :tcp], [SUBMISSIONS_PORT, :tcp], [SUBMISSION_PORT, :tcp], [IMAPS_PORT, :tcp]]
+        ports = [[SMTP_PORT, :tcp], [SUBMISSIONS_PORT, :tcp], [SUBMISSION_PORT, :tcp], [IMAPS_PORT, :tcp]]
+        ports << [SIEVE_PORT, :tcp] if user_rules
+        ports
       end
 
       # @return [String, nil] the name the server goes by

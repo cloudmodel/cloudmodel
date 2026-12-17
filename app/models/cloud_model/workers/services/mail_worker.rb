@@ -23,6 +23,11 @@ module CloudModel
 
           locals = { guest: @guest, model: @model }
 
+          # a template built before ManageSieve was part of the component has none
+          if @model.user_rules
+            chroot! @guest.deploy_path, "dpkg -s dovecot-managesieved >/dev/null 2>&1 || (export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y dovecot-managesieved)", "Failed to install ManageSieve"
+          end
+
           render_to_guest "/cloud_model/guest/etc/dovecot/dovecot.conf", "/etc/dovecot/dovecot.conf", 0644, locals
           # the password hashes: for root and Dovecot's auth process only
           render_to_guest "/cloud_model/guest/etc/dovecot/users", "/etc/dovecot/users", 0640, locals

@@ -28,6 +28,17 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should not touch ManageSieve unless users keep rules of their own' do
+      expect(subject).not_to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /dovecot-managesieved/, anything)
+      subject.write_config
+    end
+
+    it 'should install ManageSieve where the template has none when users keep rules of their own' do
+      model.user_rules = true
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /dpkg -s dovecot-managesieved .*apt-get install -y dovecot-managesieved/, anything)
+      subject.write_config
+    end
+
     it 'should render the Postfix configuration and compile its tables' do
       locals = { guest: guest, model: model }
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|

@@ -29,6 +29,12 @@ describe CloudModel::Services::Mail do
   it { expect(subject.components_needed).to eq [:postfix, :dovecot, :rspamd, :fail2ban] }
   it { expect(subject.allow_public_service?).to eq true }
   it { expect(subject.used_ports).to eq [[25, :tcp], [465, :tcp], [587, :tcp], [993, :tcp]] }
+  it { expect(subject).to have_field(:user_rules).of_type(Mongoid::Boolean).with_default_value_of false }
+
+  it 'should open the ManageSieve port when users keep rules of their own' do
+    subject.user_rules = true
+    expect(subject.used_ports).to eq [[25, :tcp], [465, :tcp], [587, :tcp], [993, :tcp], [4190, :tcp]]
+  end
   it { expect(subject).to be_valid }
 
   describe 'components_needed' do

@@ -22,4 +22,4 @@ port = smtp,465,submission
 [dovecot]
 enabled = true
 filter = dovecot-login
-port = imaps
+port = imaps<%= ",#{CloudModel::Services::Mail::SIEVE_PORT}" if model.user_rules %>

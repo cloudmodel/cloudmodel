@@ -130,6 +130,27 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(render_template('dovecot/dovecot_conf')).not_to include 'sieve'
     end
 
+    it 'lets users keep rules of their own, managed over ManageSieve and run after the junk rule' do
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/managesieve|sieve_script personal/)
+      expect(render_template('fail2ban/jail_d/mail_local')).to include "port = imaps\n"
+
+      model.user_rules = true
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "protocols = imap lmtp sieve\n"
+      expect(conf).to include "service managesieve-login {\n  inet_listener sieve {\n    port = 4190\n  }\n}"
+      expect(conf).to include "sieve_script personal {\n  type = personal\n  path = ~/sieve\n  active_path = ~/.dovecot.sieve\n}"
+      expect(conf.index('sieve_script spam')).to be < conf.index('sieve_script personal')
+      expect(render_template('fail2ban/jail_d/mail_local')).to include "filter = dovecot-login\nport = imaps,4190\n"
+    end
+
+    it 'runs the rules of users on delivery also where nothing is filtered' do
+      model.spam_filter = false
+      model.user_rules = true
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to match(/protocol lmtp \{[^}]*mail_plugins \{\n\s+sieve = yes/m)
+      expect(conf).not_to include 'sieve_script spam'
+    end
+
     it 'files what is marked as junk into Junk before a user\'s own rules' do
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).to match(/protocol lmtp \{[^}]*mail_plugins \{\n\s+sieve = yes/m)

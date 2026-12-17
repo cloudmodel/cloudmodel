@@ -168,6 +168,8 @@ A mail service with a `directory_url` takes its mailboxes from somewhere else th
 
 The export may also carry `"app_passwords":[{"login","hashes":[…]}]`: salted PBKDF2 hashes in Dovecot's notation that a login of the directory (never one of the fixed lists) may log in with besides its token, for mail programs that know no token login. Dovecot has one password per name and file, so there are `Mail::APP_PASSWORD_SLOTS` password files (`/etc/dovecot/app-passwords.<n>`), asked one after the other before the user file; the n-th hash of a login goes into the n-th file. The script takes only what is such a hash and never logs one; the last good export, which holds them, is readable by root only.
 
+A mail service with `user_rules` lets everybody keep Sieve scripts for the own mailbox: Dovecot offers ManageSieve (`Mail::SIEVE_PORT`, STARTTLS, the logins of IMAP, in the ban rules with it), keeps the scripts next to the mail (`~/sieve`, active `~/.dovecot.sieve`) and runs the active one on delivery after the junk rule. The deploy installs `dovecot-managesieved` where the template has none yet.
+
 ### Adding a New Service
 
 1. Model: `app/models/cloud_model/services/my_service.rb` extending `Services::Base`

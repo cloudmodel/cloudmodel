@@ -2,7 +2,7 @@
 dovecot_config_version = 2.4.1
 dovecot_storage_version = 2.4.1
 
-protocols = imap lmtp
+protocols = imap lmtp<%= ' sieve' if model.user_rules %>
 
 # One system user owns every mailbox; the accounts are the lines of the
 # user file.
@@ -73,6 +73,15 @@ service imap-login {
   }
 }
 
+<% if model.user_rules -%>
+# Users manage their own rules here; a login needs STARTTLS first.
+service managesieve-login {
+  inet_listener sieve {
+    port = <%= CloudModel::Services::Mail::SIEVE_PORT %>
+  }
+}
+
+<% end -%>
 # Postfix delivers incoming mail here …
 service lmtp {
   unix_listener /var/spool/postfix/private/dovecot-lmtp {
@@ -93,7 +102,7 @@ service auth {
 
 protocol lmtp {
   postmaster_address = <%= model.postmaster_address %>
-<% if model.spam_filter -%>
+<% if model.spam_filter || model.user_rules -%>
   mail_plugins {
     sieve = yes
   }
@@ -105,6 +114,15 @@ protocol lmtp {
 sieve_script spam {
   type = before
   path = /etc/dovecot/sieve/spam.sieve
+}
+<% end -%>
+<% if model.user_rules -%>
+
+# The rules of a user lie next to the mail and run after the ones above.
+sieve_script personal {
+  type = personal
+  path = ~/sieve
+  active_path = ~/.dovecot.sieve
 }
 <% end -%>
 
