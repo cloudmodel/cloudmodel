@@ -6,6 +6,7 @@ describe CloudModel::Services::Mongodb do
   describe 'distribution' do
     it { expect(subject).to have_field(:mongodb_distribution).of_type(String).with_default_value_of 'mongodb' }
     it { expect(subject).to have_field(:telemetry).of_type(Mongoid::Boolean).with_default_value_of false }
+    it { expect(subject).to have_field(:patch_without_backup).of_type(Mongoid::Boolean).with_default_value_of false }
     it { expect(subject).to validate_inclusion_of(:mongodb_distribution).to_allow('mongodb', 'percona') }
 
     it 'installs MongoDB´s packages, run as mongodb, by default' do

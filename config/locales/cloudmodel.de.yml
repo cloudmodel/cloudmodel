@@ -497,6 +497,7 @@ de:
         monitoring_last_check_at: Zuletzt überwacht
         feature_compatibility_version: Funktionskompatibilität
         has_backups: Backups aktiv?
+        patch_without_backup: Ohne Backup patchen (Daten brauchen keins)
         last_successful_backup_at: Letztes Backup
       cloud_model/redis_sentinel_set:
         name: Setname
@@ -644,6 +645,7 @@ de:
         mongodb_version: MongoDB Version
         mongodb_distribution: Server-Distribution
         telemetry: Nutzungstelemetrie an Percona
+        patch_without_backup: Ohne Backup patchen (Daten brauchen keins)
         mongodb_replication_set: Replikationset
         mongodb_replication_set_id: Replikationset
         mongodb_replication_priority: Replikationspriorität

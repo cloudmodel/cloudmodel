@@ -46,6 +46,12 @@ module CloudModel
       #     take their excludes from the associated WebImage)
       field :mongodb_backup_exclude_collection_prefixes, type: Array, default: []
 
+      # @!attribute [rw] patch_without_backup
+      #   @return [Boolean] standalone services only (a member's set has the
+      #     same switch): the data is not worth a backup, so the patch run
+      #     takes the service although none is configured
+      field :patch_without_backup, type: Mongoid::Boolean, default: false
+
       # @!attribute [rw] wiredtiger_cache_size_gb
       #   @return [Float, nil] WiredTiger cache in GB; nil derives it from the
       #     guest's memory (see #effective_wiredtiger_cache_size_gb)

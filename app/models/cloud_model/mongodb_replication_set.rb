@@ -44,6 +44,11 @@ module CloudModel
     #     secondary) instead of per member
     field :has_backups, type: Boolean, default: false
 
+    # @!attribute [rw] patch_without_backup
+    #   @return [Boolean] the set holds nothing worth a backup (test data):
+    #     the patch run takes it although no backup is configured
+    field :patch_without_backup, type: Boolean, default: false
+
     # @!attribute [rw] web_image
     #   @return [CloudModel::WebImage, nil] the app using this set; its
     #     `mongodb_backup_exclude_collection_prefixes` are skipped in backups

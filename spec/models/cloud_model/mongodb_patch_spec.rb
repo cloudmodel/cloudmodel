@@ -381,6 +381,13 @@ describe CloudModel::MongodbPatch do
       expect(out.string).to include 'no backup configured'
     end
 
+    it 'patches a set without a backup that is marked as not needing one' do
+      allow(set).to receive(:has_backups).and_return false
+      allow(set).to receive(:patch_without_backup).and_return true
+      subject.patch! members, dry_run: true
+      expect(out.string).to include 'would patch'
+    end
+
     context 'with a backup older than the limit' do
       let(:last_backup) { Time.now - 40.hours }
 

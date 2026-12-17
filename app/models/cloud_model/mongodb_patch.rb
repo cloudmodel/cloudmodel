@@ -29,7 +29,8 @@ module CloudModel
   #   the only outages this run causes, seconds long.
   #
   # Two more rules: a set (or standalone service) is only patched when it
-  # has a backup configured and the last successful one is younger than
+  # has a backup configured (or is marked `patch_without_backup`: data not
+  # worth one) and the last successful one is younger than
   # `backup_max_age` (36 h) — the previous night's backup is the "backup
   # before the change" (the patch itself changes no data; patch releases of
   # a line are binary compatible, and the rollback is a package downgrade
@@ -270,7 +271,11 @@ module CloudModel
     # has_backups and last_successful_backup_at (a replica set or a service).
     def backup_reason subject
       return nil unless require_backup
-      return 'no backup configured — not patched without one' unless subject.has_backups
+      unless subject.has_backups
+        # data declared not worth a backup (a CI database) needs none to be patched
+        return nil if subject.respond_to?(:patch_without_backup) && subject.patch_without_backup
+        return 'no backup configured — not patched without one'
+      end
       last = subject.last_successful_backup_at
       return 'no successful backup yet' unless last
       if last < Time.now - backup_max_age

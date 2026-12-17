@@ -495,6 +495,7 @@ en:
         monitoring_last_check_at: Last Monitored
         feature_compatibility_version: Feature Compatibility
         has_backups: Backups enabled?
+        patch_without_backup: Patch without a backup (data not worth one)
         last_successful_backup_at: Last Backup
       cloud_model/redis_sentinel_set:
         name: Set Name
@@ -642,6 +643,7 @@ en:
         mongodb_version: MongoDB Version
         mongodb_distribution: Server distribution
         telemetry: Usage telemetry to Percona
+        patch_without_backup: Patch without a backup (data not worth one)
         mongodb_replication_set: Replication Set
         mongodb_replication_set_id: Replication Set
         mongodb_replication_priority: Replication Priority
