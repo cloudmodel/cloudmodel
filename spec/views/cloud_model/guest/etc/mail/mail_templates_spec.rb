@@ -126,6 +126,8 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf).to include "fts_autoindex = yes\n", "fts_search_add_missing = yes\n", "fts_search_timeout = 30s\n"
       expect(conf).to match(/^language en \{\n  default = yes\n\}\nlanguage de \{\n\}/)
       expect(conf).to match(/^fts flatcurve \{\n  substring_search = no\n\}/)
+      # without a tokenizer Dovecot 2.4 keeps no index and logs "Empty language_tokenizers" with every access
+      expect(conf).to match(/^language_tokenizers = generic email-address\nlanguage_filters = normalizer-icu$/)
     end
 
     it 'indexes neither junk nor the trash as it comes in' do

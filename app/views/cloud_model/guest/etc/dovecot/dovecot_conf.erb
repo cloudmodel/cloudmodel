@@ -172,6 +172,11 @@ mail_plugins {
 fts_autoindex = yes
 fts_search_add_missing = yes
 fts_search_timeout = 30s
+# Words are told apart the same way in every language and compared without
+# case and accents; nothing is stemmed, so a search finds what was written.
+# Dovecot has no tokenizer by default and keeps no index without one.
+language_tokenizers = generic email-address
+language_filters = normalizer-icu
 language en {
   default = yes
 }
