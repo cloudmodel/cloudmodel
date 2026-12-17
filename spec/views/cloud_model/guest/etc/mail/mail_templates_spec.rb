@@ -113,6 +113,30 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'searching mail by its text' do
+    it 'is left to Dovecot reading every mail unless the service keeps an index' do
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/\bfts|^language/)
+    end
+
+    it 'keeps an index of words per mailbox that follows the mail as it comes in' do
+      model.full_text_search = true
+      conf = render_template('dovecot/dovecot_conf')
+
+      expect(conf).to match(/^mail_plugins \{\n  fts = yes\n  fts_flatcurve = yes\n\}/)
+      expect(conf).to include "fts_autoindex = yes\n", "fts_search_add_missing = yes\n", "fts_search_timeout = 30s\n"
+      expect(conf).to match(/^language en \{\n  default = yes\n\}\nlanguage de \{\n\}/)
+      expect(conf).to match(/^fts flatcurve \{\n  substring_search = no\n\}/)
+    end
+
+    it 'indexes neither junk nor the trash as it comes in' do
+      model.full_text_search = true
+      conf = render_template('dovecot/dovecot_conf')
+
+      %w[Trash Junk].each { |folder| expect(conf).to match(/mailbox #{folder} \{\n    special_use = \\#{folder}\n    auto = subscribe\n(?:    quota_storage_extra = \d+\n)?    fts_autoindex = no\n/) }
+      expect(conf).not_to match(/mailbox Sent \{[^}]*fts_autoindex/)
+    end
+  end
+
   describe 'users' do
     it 'lists every mailbox with its home and a password field' do
       lines = render_template('dovecot/users').lines.map(&:chomp)

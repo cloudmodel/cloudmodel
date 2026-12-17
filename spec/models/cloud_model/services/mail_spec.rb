@@ -101,6 +101,12 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'full text search' do
+    it 'is off unless asked for' do
+      expect(subject.full_text_search).to eq false
+    end
+  end
+
   describe 'mailbox quota' do
     it 'is none unless a size is given' do
       expect(subject.mailbox_quota).to be_nil

@@ -123,6 +123,11 @@ module CloudModel
       #     manage them over ManageSieve
       field :user_rules, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] full_text_search
+      #   @return [Boolean] keep an index of the words of every mail, so that
+      #     a search in the text of mail does not read every mail
+      field :full_text_search, type: Mongoid::Boolean, default: false
+
       # @!attribute [rw] mailbox_quota
       #   @return [Integer, nil] how much mail a mailbox may hold, in bytes;
       #     nil counts nothing. Takes a string with a unit ("10G"). A

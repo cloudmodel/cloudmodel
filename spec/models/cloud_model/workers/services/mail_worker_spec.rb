@@ -39,6 +39,17 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should not touch the search index unless mail is searched by its text' do
+      expect(subject).not_to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /dovecot-flatcurve/, anything)
+      subject.write_config
+    end
+
+    it 'should install the search index where the template has none when mail is searched by its text' do
+      model.full_text_search = true
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /dpkg -s dovecot-flatcurve .*apt-get install -y dovecot-flatcurve/, anything)
+      subject.write_config
+    end
+
     it 'should render the Postfix configuration and compile its tables' do
       locals = { guest: guest, model: model }
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|

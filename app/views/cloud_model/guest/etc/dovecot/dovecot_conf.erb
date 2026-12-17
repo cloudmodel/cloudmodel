@@ -143,16 +143,44 @@ namespace inbox {
 <% if model.quota? -%>
     quota_storage_extra = <%= model.trash_quota_extra %>
 <% end -%>
+<% if model.full_text_search -%>
+    fts_autoindex = no
+<% end -%>
   }
   mailbox Junk {
     special_use = \Junk
     auto = subscribe
+<% if model.full_text_search -%>
+    fts_autoindex = no
+<% end -%>
   }
   mailbox Archive {
     special_use = \Archive
     auto = subscribe
   }
 }
+<% if model.full_text_search -%>
+
+# A search in the text of mail asks an index of words that is kept next to
+# each folder and follows the mail as it comes in (not junk and the trash,
+# which are indexed when somebody searches them). A search finds whole
+# words and words that begin as typed, not letters inside a word.
+mail_plugins {
+  fts = yes
+  fts_flatcurve = yes
+}
+fts_autoindex = yes
+fts_search_add_missing = yes
+fts_search_timeout = 30s
+language en {
+  default = yes
+}
+language de {
+}
+fts flatcurve {
+  substring_search = no
+}
+<% end -%>
 <% if model.quota? -%>
 
 # How much mail a mailbox may hold: counted by Dovecot itself, shown to mail
