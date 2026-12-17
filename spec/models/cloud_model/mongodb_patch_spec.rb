@@ -279,6 +279,48 @@ describe CloudModel::MongodbPatch do
       expect(out.string).to include 'no majority'
     end
 
+    context 'with a set of a single data member' do
+      let(:members) { [primary] }
+      let(:config) { { 'members' => [{ 'host' => '10.0.0.1:27017', 'votes' => 1 }] } }
+      let(:lone_status) { { 'ok' => 1.0, 'members' => [{ 'name' => '10.0.0.1:27017', 'found' => true, 'health' => 1.0, 'stateStr' => 'PRIMARY', 'optimeDate' => now }] } }
+
+      it 'restarts the only voting member without a step-down instead of blocking the set' do
+        versions = { 'mongo-1' => '7.0.28' }
+        stub_inventories versions
+        allow(set).to receive(:status).and_return lone_status
+        expect(subject).not_to receive(:direct_command)
+        expect(issues).not_to receive(:find_or_initialize_by)
+        expect(primary.guest).to receive(:exec!).with(/only-upgrade.*mongodb-org-server/, anything) { versions['mongo-1'] = '7.0.48'; '' }
+
+        counts = subject.patch! members, dry_run: false
+        expect(counts).to eq patched: 1, current: 0, skipped: 0, failed: 0, deferred: 0
+        expect(out.string).to include 'mongo-1@core-a: only voting member of the set — restarts without a step-down'
+      end
+
+      it 'says so in the dry run' do
+        stub_inventories 'mongo-1' => '7.0.28'
+        allow(set).to receive(:status).and_return lone_status
+        expect(primary.guest).not_to receive(:exec!)
+        subject.patch! members, dry_run: true
+        expect(out.string).to include 'would patch mongo-1@core-a (PRIMARY, only voting member — restarts)'
+      end
+    end
+
+    it 'patches the non-voting members first and then restarts the only voting one' do
+      versions = { 'mongo-1' => '7.0.28', 'mongo-2' => '7.0.28', 'mongo-3' => '7.0.48' }
+      stub_inventories versions
+      allow(set).to receive(:read_config).and_return('members' => [{ 'host' => '10.0.0.1:27017', 'votes' => 1 }, { 'host' => '10.0.0.2:27017', 'votes' => 0 }, { 'host' => '10.0.0.3:27017', 'votes' => 0 }])
+      allow(set).to receive(:status).and_return status
+      expect(subject).not_to receive(:direct_command)
+      order = []
+      [primary, secondary].each do |service|
+        allow(service.guest).to receive(:exec!).with(/only-upgrade/, anything) { order << service.guest.name; versions[service.guest.name] = '7.0.48'; '' }
+      end
+      counts = subject.patch! members, dry_run: false
+      expect(counts).to eq patched: 2, current: 1, skipped: 0, failed: 0, deferred: 0
+      expect(order).to eq %w(mongo-2 mongo-1)
+    end
+
     it 'upgrades a standalone service and waits for the new version' do
       guest = double CloudModel::Guest, name: 'web', host: host, deploy_state: :finished, item_issues: issues
       service = double CloudModel::Services::Mongodb, id: BSON::ObjectId.new, guest: guest, server_uri: '10.0.0.9:27017', mongodb_replication_set: nil, percona?: false, has_backups: true, last_successful_backup_at: last_backup

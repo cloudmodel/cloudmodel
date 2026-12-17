@@ -22,8 +22,11 @@ module CloudModel
   # * after every member the run waits until the member is back as
   #   SECONDARY (or ARBITER) on the new release and has caught up, before the
   #   next one is taken down;
-  # * standalone services are upgraded and restarted directly (the only
-  #   outage this run causes, seconds long).
+  # * standalone services are upgraded and restarted directly, and so is the
+  #   only voting member of a set (a set of one data member, or one with
+  #   nothing but non-voting members next to it): nobody else can be elected,
+  #   so there is no majority to keep and no step-down — these restarts are
+  #   the only outages this run causes, seconds long.
   #
   # Two more rules: a set (or standalone service) is only patched when it
   # has a backup configured and the last successful one is younger than
@@ -406,7 +409,8 @@ module CloudModel
 
       order = ordered(todo, status)
       if dry_run
-        output.puts "  would patch #{order.map { |s| "#{label s} (#{role_of s, status})" }.join(', ')}, one after the other, the primary after a step-down"
+        plan = order.map { |s| "#{label s} (#{role_of s, status}#{', only voting member — restarts' if sole_voter?(status, s)})" }.join(', ')
+        output.puts "  would patch #{plan}, one after the other, the primary after a step-down"
         return
       end
 
@@ -422,7 +426,11 @@ module CloudModel
           next
         end
         begin
-          step_down service, set if role_of(service, status) == 'PRIMARY'
+          if sole_voter?(status, service)
+            output.puts "  #{label service}: only voting member of the set — restarts without a step-down"
+          elsif role_of(service, status) == 'PRIMARY'
+            step_down service, set
+          end
           upgrade service, inventories[service]
           wait_for_member set, service, inventories[service][:candidate]
           counts[:patched] += 1
@@ -503,7 +511,7 @@ module CloudModel
       return "member(s) in state #{odd.map { |m| "#{m['name']} #{m['stateStr']}" } * ', '}" if odd.any?
       lag = max_lag members
       return "replication lag #{lag.round}s is over the limit of #{lag_limit}s" if lag > lag_limit
-      if leaving
+      if leaving && !sole_voter?(status, leaving)
         voting = members.select { |m| m['votes'] > 0 }
         left = voting.reject { |m| m['name'] == leaving.server_uri }
         if left.size < voting.size / 2 + 1
@@ -511,6 +519,14 @@ module CloudModel
         end
       end
       nil
+    end
+
+    # Whether the service is the only voting member of its set: taking it
+    # down takes the set down whatever the order, as with a standalone
+    # service, and a step-down would find nobody to elect.
+    def sole_voter? status, service
+      voting = status['members'].select { |m| m['votes'].to_i > 0 }
+      voting.size == 1 && voting.first['name'] == service.server_uri
     end
 
     def max_lag members
