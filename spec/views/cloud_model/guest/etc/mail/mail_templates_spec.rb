@@ -44,6 +44,21 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(conf.index('passdb app5 {')).to be < conf.index("passdb passwd-file {\n  passwd_file_path = /etc/dovecot/users")
     end
 
+    it 'shares no mailbox without a directory' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).not_to include 'namespace shared'
+      expect(conf).not_to include 'acl'
+    end
+
+    it 'shows the mailboxes a directory shares beside the own one, by rights no client can set' do
+      model.directory_url = 'https://webmail.example.com/directory/export'
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "mail_plugins {\n  acl = yes\n}\nacl_driver = vfile\nacl_defaults_from_inbox = yes\n"
+      expect(conf).to include "acl_sharing_map {\n  dict file {\n    path = /etc/dovecot/shared-mailboxes\n  }\n}\n"
+      expect(conf).to include "namespace shared {\n  type = shared\n  separator = /\n  prefix = shared/$user/\n  mail_path = %{owner_home}/Maildir\n  subscriptions = no\n  list = children\n}\n"
+      expect(conf).not_to match(/^\s*imap_acl\s*=/)
+    end
+
     it 'gives Postfix the sockets for delivery and for logins' do
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).to include "unix_listener /var/spool/postfix/private/dovecot-lmtp {"

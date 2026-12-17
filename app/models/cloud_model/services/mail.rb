@@ -202,6 +202,11 @@ module CloudModel
       # password, asked one after the other.
       APP_PASSWORD_SLOTS = 5
       APP_PASSWORD_FILE = '/etc/dovecot/app-passwords.%d'.freeze
+      # Who sees which mailbox of another: the directory can share a mailbox
+      # with further logins (members). Written by the sync, read by Dovecot.
+      SHARED_MAP_FILE = '/etc/dovecot/shared-mailboxes'.freeze
+      # What Dovecot lists the mailboxes shared with a login under.
+      SHARED_PREFIX = 'shared/'.freeze
 
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
@@ -308,7 +313,8 @@ module CloudModel
           url: directory_url, token_file: DIRECTORY_TOKEN_FILE, domains: domains, uid: VMAIL_UID, vmail_dir: VMAIL_DIR,
           base_dir: DIRECTORY_BASE_DIR, state_dir: DIRECTORY_STATE_DIR, users_file: '/etc/dovecot/users', users_group: 'dovecot',
           postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4,
-          app_password_files: self.class.app_password_files
+          app_password_files: self.class.app_password_files,
+          shared_map_file: SHARED_MAP_FILE, shared_map_group: VMAIL_USER
         }
       end
 

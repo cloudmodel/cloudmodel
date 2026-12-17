@@ -8,6 +8,11 @@ copy is used, so the mail server keeps working while the directory is down.
 An export that lost more than half of its entries is refused until
 <state_dir>/accept-next exists.
 
+A mailbox of the export may name members: logins that open it beside their
+own mailbox. Each gets the rights of a shared mailbox (Dovecot's ACL files
+in every folder of the mailbox, and the list of who sees which mailbox) and
+may send under its addresses; nobody else keeps a right there.
+
 The export may carry app passwords: hashes a login of the directory may
 log in with besides its token. Each login has as many as there are password
 files; the n-th hash of a login goes into the n-th file.
@@ -24,6 +29,9 @@ import urllib.request
 DOMAIN = re.compile(r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$')
 LOCAL = re.compile(r'^[a-z0-9](?:[a-z0-9._+-]*[a-z0-9_+-])?$')
 NO_PASSWORD = '{CRYPT}*'
+# what a member may do in a shared mailbox: everything but hand rights on
+MEMBER_RIGHTS = 'lrwstipekx'
+ACL_FILE = 'dovecot-acl'
 # a salted PBKDF2 hash in Dovecot's notation, and nothing else: the line is written into a password file
 PASSWORD_HASH = re.compile(r'^\{PBKDF2\}\$1\$[0-9a-f]{16,64}\$[0-9]{4,7}\$[0-9a-f]{40}$')
 
@@ -88,6 +96,7 @@ def build(config, export):
             sender, _, rest = line.partition(' ')
             senders[sender.strip().lower()] = [login.strip() for login in rest.split(',') if login.strip()]
     added = {'users': [], 'vmailbox': [], 'virtual': []}
+    wanted = []
     directory_logins = set()
     skipped = []
     uid = config['uid']
@@ -133,6 +142,7 @@ def build(config, export):
                 added['users'].append('%s:%s:%d:%d::%s::userdb_user=%s userdb_home=%s' % (login, NO_PASSWORD, uid, uid, home(box), box, home(box)))
                 logins.add(login)
                 directory_logins.add(login)
+        wanted.append((box, owners, mailbox.get('members') or []))
         may_send = [box] + [login for login in owners if login != box]
         senders[box] = may_send
         for further in mailbox.get('addresses') or []:
@@ -155,6 +165,26 @@ def build(config, export):
         taken.add(name)
         added['virtual'].append('%s %s' % (name, ', '.join(targets)))
 
+    # Members: a login that has a mailbox of its own and is no owner of this
+    # one. Looked at once every mailbox is known, whatever their order. A
+    # member may send under whatever leads into the shared mailbox.
+    shared = {}
+    for box, owners, members in wanted:
+        found = []
+        for member in members:
+            login = address(member)
+            if login is None:
+                skipped.append('member %r of %s: not an address' % (member, box))
+            elif login == box or login in owners:
+                skipped.append('member %s of %s: opens it already' % (login, box))
+            elif login not in logins:
+                skipped.append('member %s of %s: has no mailbox of its own' % (login, box))
+            elif login not in found:
+                found.append(login)
+        shared[box] = sorted(found)
+        # the further addresses of the mailbox share this list
+        senders[box].extend(login for login in found if login not in senders[box])
+
     # App passwords: only for logins the directory itself brought, never for
     # one of the fixed lists, and only what is a hash. A hash is never logged.
     slots = [[] for _ in config.get('app_password_files') or []]
@@ -176,6 +206,7 @@ def build(config, export):
 
     files = {name: base[name] + added[name] for name in added}
     files['app_passwords'] = slots
+    files['shared'] = {box: (home(box), members) for box, members in shared.items()}
     files['sender_login'] = ['# Sender address and the logins that may send under it.'] + ['%s %s' % (sender, ', '.join(who)) for sender, who in senders.items()]
     return files, skipped
 
@@ -197,6 +228,53 @@ def write(path, lines, mode, group=None):
         os.chown(temporary, 0, grp.getgrnam(group).gr_gid)
     os.replace(temporary, path)
     return True
+
+
+def owned(path, config):
+    """Hands what the script made in a mailbox to the user the mail belongs to."""
+    if os.geteuid() == 0:
+        os.chown(path, config['uid'], config['uid'])
+
+
+def share(config, shared):
+    """Writes who may open which mailbox: the rights in every folder of each
+    mailbox of the directory, and the list Dovecot shows shared mailboxes
+    from. A folder made by a member carries rights of its own, so each one
+    that has a file is rewritten; the others follow the inbox.
+    @return whether anything changed"""
+    changed = False
+    listed = []
+    for box in sorted(shared):
+        home, members = shared[box]
+        maildir = os.path.join(home, 'Maildir')
+        lines = ['user=%s %s' % (member, MEMBER_RIGHTS) for member in members]
+        listed.extend('shared/shared-boxes/user/%s/%s\n1' % (member, box) for member in members)
+        if members and not os.path.isdir(maildir):
+            # a mailbox nobody opened and no mail reached yet
+            for sub in ('', 'cur', 'new', 'tmp'):
+                path = os.path.join(maildir, sub) if sub else maildir
+                os.makedirs(path, mode=0o700, exist_ok=True)
+                owned(path, config)
+            for path in (home, os.path.dirname(home)):
+                if os.stat(path).st_uid != config['uid']:
+                    owned(path, config)
+        if not os.path.isdir(maildir):
+            continue
+        folders = [maildir] + sorted(entry.path for entry in os.scandir(maildir) if entry.is_dir() and entry.name.startswith('.'))
+        for folder in folders:
+            path = os.path.join(folder, ACL_FILE)
+            if folder != maildir and not os.path.exists(path):
+                continue
+            if not lines:
+                if os.path.exists(path):
+                    os.remove(path)
+                    changed = True
+            elif write(path, lines, 0o600):
+                owned(path, config)
+                changed = True
+    if write(config['shared_map_file'], listed, 0o640, config.get('shared_map_group')):
+        changed = True
+    return changed
 
 
 def main(config_path):
@@ -238,6 +316,8 @@ def main(config_path):
     for path, lines in zip(config.get('app_password_files') or [], files['app_passwords']):
         if write(path, lines, 0o640, config.get('users_group')) and 'app passwords' not in changed:
             changed.append('app passwords')
+    if config.get('shared_map_file') and share(config, files['shared']):
+        changed.append('shared mailboxes')
     for table in ('vmailbox', 'virtual', 'sender_login'):
         path = os.path.join(config['postfix_dir'], table)
         if write(path, files[table], 0o644) or not os.path.exists(path + '.db'):

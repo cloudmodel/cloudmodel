@@ -203,6 +203,7 @@ describe CloudModel::Services::Mail do
                                 token_file: '/etc/mail/directory/token', state_dir: '/var/vmail/.mail-directory'
       expect(config.to_json).not_to include subject.directory_token
       expect(config[:app_password_files]).to eq (1..5).map { |slot| "/etc/dovecot/app-passwords.#{slot}" }
+      expect(config).to include shared_map_file: '/etc/dovecot/shared-mailboxes', shared_map_group: 'vmail'
     end
   end
 

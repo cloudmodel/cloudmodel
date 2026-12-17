@@ -143,6 +143,87 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
     end
   end
 
+  describe 'shared mailboxes' do
+    let(:vmail) { "#{dir}/vmail" }
+    let(:team) { "#{vmail}/example.com/team/Maildir" }
+    let(:shared_export) do
+      {
+        version: 1,
+        mailboxes: [
+          { address: 'team@example.com', owners: ['grace@login.example'], addresses: ['crew@example.com'],
+            members: ['Ada.L@login.example', 'grace@login.example', 'stranger@login.example', 'fixed@example.com', 'not an address'] },
+          { address: 'ada@example.com', owners: ['ada.l@login.example'], addresses: [] }
+        ],
+        aliases: []
+      }
+    end
+
+    before do
+      config = JSON.parse(File.read("#{dir}/config.json"))
+      File.write "#{dir}/config.json", config.merge(vmail_dir: vmail, uid: Process.uid, shared_map_file: "#{dir}/shared-mailboxes").to_json
+      @state[:export] = shared_export
+    end
+
+    it 'gives each member the rights of the mailbox, lists it for them, and lets them send as it' do
+      out, status = run_sync
+
+      expect(status).to eq(0), out
+      expect(File.read("#{team}/dovecot-acl").lines.map(&:chomp)).to eq ['user=ada.l@login.example lrwstipekx', 'user=fixed@example.com lrwstipekx']
+      expect(File.stat("#{team}/dovecot-acl").mode & 0777).to eq 0600
+      expect(%w[cur new tmp].map { |sub| File.directory?("#{team}/#{sub}") }).to all(eq true)
+      expect(lines('shared-mailboxes')).to eq ['shared/shared-boxes/user/ada.l@login.example/team@example.com', '1',
+                                               'shared/shared-boxes/user/fixed@example.com/team@example.com', '1']
+      expect(lines('postfix/sender_login')).to include 'team@example.com team@example.com, grace@login.example, ada.l@login.example, fixed@example.com',
+                                                       'crew@example.com team@example.com, grace@login.example, ada.l@login.example, fixed@example.com',
+                                                       'ada@example.com ada@example.com, ada.l@login.example'
+      expect(out).to include 'member grace@login.example of team@example.com: opens it already',
+                             'member stranger@login.example of team@example.com: has no mailbox of its own',
+                             "member 'not an address' of team@example.com: not an address"
+      expect(out).to include 'shared mailboxes'
+      expect(File.exist?("#{vmail}/example.com/ada/Maildir")).to eq false
+    end
+
+    it 'gives no right that hands rights on' do
+      run_sync
+      expect(File.read("#{team}/dovecot-acl")).not_to match(/ \S*a\S*$/)
+    end
+
+    it 'takes a member out of every folder of the mailbox, also where a folder has rights of its own' do
+      run_sync
+      FileUtils.mkdir_p ["#{team}/.Trash", "#{team}/.Projects"]
+      File.write "#{team}/.Trash/dovecot-acl", "user=ada.l@login.example akxeilprwts\n"
+
+      @state[:export] = shared_export.merge(mailboxes: [shared_export[:mailboxes][0].merge(members: ['fixed@example.com']), shared_export[:mailboxes][1]])
+      out, status = run_sync
+      expect(status).to eq(0), out
+      expect(File.read("#{team}/dovecot-acl")).to eq "user=fixed@example.com lrwstipekx\n"
+      expect(File.read("#{team}/.Trash/dovecot-acl")).to eq "user=fixed@example.com lrwstipekx\n"
+      expect(File.exist?("#{team}/.Projects/dovecot-acl")).to eq false
+
+      @state[:export] = shared_export.merge(mailboxes: [shared_export[:mailboxes][0].merge(members: []), shared_export[:mailboxes][1]])
+      out, status = run_sync
+      expect(status).to eq(0), out
+      expect(Dir.glob("#{team}/**/dovecot-acl", File::FNM_DOTMATCH)).to eq []
+      expect(File.read("#{dir}/shared-mailboxes")).to eq ''
+      expect(lines('postfix/sender_login')).to include 'team@example.com team@example.com, grace@login.example'
+    end
+
+    it 'writes nothing about them the second time' do
+      run_sync
+      out, status = run_sync
+      expect(status).to eq(0), out
+      expect(out).not_to include 'shared mailboxes'
+    end
+
+    it 'does without it where the settings name no list' do
+      config = JSON.parse(File.read("#{dir}/config.json"))
+      File.write "#{dir}/config.json", config.except('shared_map_file').to_json
+      out, status = run_sync
+      expect(status).to eq(0), out
+      expect(File.exist?("#{vmail}")).to eq false
+    end
+  end
+
   it 'adds the mailboxes with a line per owner that leads the login into the mailbox' do
     out, status = run_sync
     expect(status).to eq(0), out

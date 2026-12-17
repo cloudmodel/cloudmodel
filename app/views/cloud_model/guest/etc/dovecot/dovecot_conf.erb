@@ -150,3 +150,29 @@ namespace inbox {
     auto = subscribe
   }
 }
+<% if model.directory? -%>
+
+# Mailboxes the directory shares with further logins: a member finds such a
+# mailbox beside its own, under <%= CloudModel::Services::Mail::SHARED_PREFIX %><address>. The rights are files
+# in the mailbox and the list below; both are written by the directory sync
+# and by nothing else (no client sets rights: imap_acl stays off).
+mail_plugins {
+  acl = yes
+}
+acl_driver = vfile
+acl_defaults_from_inbox = yes
+acl_sharing_map {
+  dict file {
+    path = <%= CloudModel::Services::Mail::SHARED_MAP_FILE %>
+  }
+}
+
+namespace shared {
+  type = shared
+  separator = /
+  prefix = <%= CloudModel::Services::Mail::SHARED_PREFIX %>$user/
+  mail_path = %{owner_home}/Maildir
+  subscriptions = no
+  list = children
+}
+<% end -%>
