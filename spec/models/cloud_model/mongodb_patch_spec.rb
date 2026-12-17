@@ -260,6 +260,37 @@ describe CloudModel::MongodbPatch do
       expect(out.string).to include 'package not upgraded: mongodb-org-server is 7.0.28, apt offered 7.0.48 (held back?)'
     end
 
+    it 'resolves the issue of a member that failed in an earlier night and is on the release now' do
+      stub_inventories 'mongo-1' => '7.0.48', 'mongo-2' => '7.0.48', 'mongo-3' => '7.0.48'
+      scope = double 'scope', update_all: 1
+      allow(issues).to receive(:where).and_return scope
+      expect(issues).to receive(:where).with(key: :mongodb_patch, resolved_at: nil).exactly(3).times.and_return scope
+      subject.patch! members, dry_run: false
+    end
+
+    context 'with the default wait of a quarter of an hour' do
+      let(:member_timeout) { 900 }
+
+      it 'waits for a mongod that takes minutes to listen again instead of failing the member' do
+        versions = { 'mongo-1' => '7.0.48', 'mongo-2' => '7.0.48', 'mongo-3' => '7.0.28' }
+        stub_inventories versions
+        allow(set).to receive(:status).and_return status
+        allow(arbiter.guest).to receive(:exec!).with(/only-upgrade/, anything) { versions['mongo-3'] = nil; '' }
+        # 150 s of silence: the clock moves with every sleep of the wait loop
+        clock = Time.now
+        allow(Time).to receive(:now) { clock }
+        slept = 0
+        allow(subject).to receive(:sleep) do |seconds|
+          clock += seconds
+          slept += seconds
+          versions['mongo-3'] = '7.0.48' if slept >= 150
+        end
+        counts = subject.patch! members, dry_run: false
+        expect(counts).to eq patched: 1, current: 2, skipped: 0, failed: 0, deferred: 0
+        expect(slept).to be >= 150
+      end
+    end
+
     it 'resolves the blocked issue of a set that is current again' do
       stub_inventories 'mongo-1' => '7.0.48', 'mongo-2' => '7.0.48', 'mongo-3' => '7.0.48'
       scope = double 'scope'

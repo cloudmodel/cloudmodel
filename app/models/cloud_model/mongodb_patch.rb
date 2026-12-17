@@ -109,8 +109,9 @@ module CloudModel
 
     # @param lag_limit [Integer] seconds of replication lag a set may have
     #   before and after each member
-    # @param member_timeout [Integer] seconds to wait for a member to come
-    #   back on the new release and catch up
+    # @param member_timeout [Integer] seconds to wait for a member's mongod
+    #   to answer again after the upgrade (at least 120), and then for the
+    #   member to be back on the new release and caught up
     # @param deadline [Time, nil] start no further set or service after this
     # @param backup_max_age [ActiveSupport::Duration] how old the last
     #   successful backup may be
@@ -380,6 +381,8 @@ module CloudModel
         output.puts "  #{label service}: #{state}"
       end
       counts[:current] += inventories.size - todo.size
+      # a member that is on the release now needs no issue from a night it failed in
+      (inventories.keys - todo).each { |service| resolve_issue service.guest } unless dry_run
       if todo.empty?
         resolve_set_issue set if inventories.size == members.size
         return
@@ -463,6 +466,7 @@ module CloudModel
       unless behind? inv
         counts[:current] += 1
         output.puts "  #{label service}: on #{inv[:installed]}"
+        resolve_issue service.guest unless dry_run
         return
       end
       if (reason = backup_reason(service))
@@ -580,9 +584,12 @@ module CloudModel
         raise "package not upgraded: #{server} is #{installed.presence || 'missing'}, apt offered #{inv[:candidate]} (held back?)"
       end
       # The postinst restarts mongod; where it did not (a masked unit, a
-      # policy-rc.d), restart it here.
+      # policy-rc.d), restart it here. A mongod takes its time before it
+      # listens again — minutes on a large volume or a busy disk — so this
+      # waits as long as for the member to come back, not for a fixed two
+      # minutes: giving up early reports a member as failed that is starting.
       restarted = false
-      wait_until(120, "mongod on #{label service} not reachable after the upgrade") do
+      wait_until([member_timeout, 120].max, "mongod on #{label service} not reachable after the upgrade") do
         version = running_version service
         if version && version != self.class.release(inv[:candidate]) && !restarted
           output.puts "  #{label service}: still running #{version}, restarting mongod"
