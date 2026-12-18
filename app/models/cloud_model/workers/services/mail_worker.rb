@@ -34,6 +34,7 @@ module CloudModel
           end
 
           render_to_guest "/cloud_model/guest/etc/dovecot/dovecot.conf", "/etc/dovecot/dovecot.conf", 0644, locals
+          write_due if @model.deferred_mail
           # the password hashes: for root and Dovecot's auth process only
           render_to_guest "/cloud_model/guest/etc/dovecot/users", "/etc/dovecot/users", 0640, locals
           chroot! @guest.deploy_path, "chown root:dovecot /etc/dovecot/users && chmod 640 /etc/dovecot/users", "Failed to protect the Dovecot user file"
@@ -73,6 +74,10 @@ module CloudModel
           comment_sub_step "Add mail server (#{units.join(', ')}) to runlevel default"
           units.each do |unit|
             @host.exec "ln -sf /lib/systemd/system/#{unit}.service #{@guest.deploy_path.shellescape}/etc/systemd/system/multi-user.target.wants/"
+          end
+          if @model.deferred_mail
+            chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants && " \
+              "ln -sf /etc/systemd/system/mail-due.timer /etc/systemd/system/timers.target.wants/", "Failed to enable the timer for mail that is due"
           end
           if @model.directory?
             chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants /etc/systemd/system/multi-user.target.wants && " \
@@ -116,6 +121,19 @@ module CloudModel
           render_to_guest "/cloud_model/guest/usr/local/sbin/mail-directory-sync", mail::DIRECTORY_SCRIPT, 0755, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.service", "/etc/systemd/system/mail-directory-sync.service", 0644, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.timer", "/etc/systemd/system/mail-directory-sync.timer", 0644, locals
+        end
+
+        # Mail that is put aside until a time is brought back by a script
+        # with a timer of its own.
+        def write_due
+          mail = CloudModel::Services::Mail
+          comment_sub_step "Config the return of mail that is due"
+          locals = { guest: @guest, model: @model }
+          chroot! @guest.deploy_path, "command -v python3 >/dev/null || (export DEBIAN_FRONTEND=noninteractive; apt-get install -y python3)", "Failed to install python3 for mail that is due"
+          upload_to_guest JSON.pretty_generate(@model.due_config) + "\n", mail::DUE_CONFIG, "0644"
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-due", mail::DUE_SCRIPT, 0755, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-due.service", "/etc/systemd/system/mail-due.service", 0644, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-due.timer", "/etc/systemd/system/mail-due.timer", 0644, locals
         end
 
         def write_filter_config

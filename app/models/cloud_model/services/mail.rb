@@ -128,6 +128,11 @@ module CloudModel
       #     a search in the text of mail does not read every mail
       field :full_text_search, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] deferred_mail
+      #   @return [Boolean] let mail be put aside until a time: it waits in
+      #     a folder of its mailbox and comes back into the inbox when due
+      field :deferred_mail, type: Mongoid::Boolean, default: false
+
       # @!attribute [rw] mailbox_quota
       #   @return [Integer, nil] how much mail a mailbox may hold, in bytes;
       #     nil counts nothing. Takes a string with a unit ("10G"). A
@@ -220,6 +225,17 @@ module CloudModel
       SHARED_MAP_FILE = '/etc/dovecot/shared-mailboxes'.freeze
       # What Dovecot lists the mailboxes shared with a login under.
       SHARED_PREFIX = 'shared/'.freeze
+
+      # Mail that is put aside until a time: the folder it waits in, the
+      # entry of the folder's metadata that names the time of a mail (the
+      # UID of the mail is appended; the value is a UTC time,
+      # "2026-12-24T08:00:00Z"), and how long a mail without a time may
+      # stay there, in seconds.
+      DUE_SCRIPT = '/usr/local/sbin/mail-due'.freeze
+      DUE_CONFIG = '/etc/mail/due.json'.freeze
+      DUE_FOLDER = 'Snoozed'.freeze
+      DUE_ENTRY = '/private/vendor/cloudmodel/due'.freeze
+      DUE_GRACE = 300
 
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
@@ -340,6 +356,11 @@ module CloudModel
       # @return [Array<String>] the password files of the app passwords
       def self.app_password_files
         (1..APP_PASSWORD_SLOTS).map { |slot| APP_PASSWORD_FILE % slot }
+      end
+
+      # @return [Hash] the settings of the script that brings back mail that is due
+      def due_config
+        { doveadm: ['/usr/bin/doveadm'], folder: DUE_FOLDER, entry: DUE_ENTRY, grace: DUE_GRACE }
       end
 
       def directory_config

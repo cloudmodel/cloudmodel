@@ -101,6 +101,16 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'mail that is put aside until a time' do
+    it 'is off unless asked for' do
+      expect(subject.deferred_mail).to eq false
+    end
+
+    it 'tells the script where mail waits and where its time is kept' do
+      expect(subject.due_config).to eq(doveadm: ['/usr/bin/doveadm'], folder: 'Snoozed', entry: '/private/vendor/cloudmodel/due', grace: 300)
+    end
+  end
+
   describe 'full text search' do
     it 'is off unless asked for' do
       expect(subject.full_text_search).to eq false

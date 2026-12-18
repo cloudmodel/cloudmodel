@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Brings mail back that was put aside until a time.
+
+A mail waits in one folder of its mailbox; the time it is due at is kept
+with that folder as an entry of its metadata, named by the UID of the
+mail. This script, run by a timer, looks through all mailboxes and puts
+what is due back into the inbox: as a new, unread mail that keeps its
+other flags, so that it stands on top of the inbox in every mail program.
+A mail in the folder that has no time comes back once it has been there
+for a while: nothing stays put aside for good by accident.
+
+Everything is done through doveadm, never in the files of a mailbox, so
+that indexes, quota and rights stay as Dovecot keeps them. A mail is
+saved to the inbox before it is taken out of the folder: when the script
+dies in between, the mail comes back twice, never not at all. A mail that
+cannot be saved (a full mailbox) stays where it is and is tried again.
+
+Written by CloudModel; settings in the JSON file given as first argument.
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+UID = re.compile(r'^[1-9][0-9]{0,9}$')
+TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+# flags that are not carried over: the mail comes back unread
+DROPPED = {'\\Seen', '\\Recent', '\\Deleted'}
+FLAG = re.compile(r'^\\?[A-Za-z0-9$_.-]+$')
+
+
+class Mail:
+    def __init__(self, config):
+        self.doveadm = list(config['doveadm'])
+        self.folder = config['folder']
+        self.inbox = config.get('inbox', 'INBOX')
+        self.prefix = config['entry'].rstrip('/')
+        self.grace = int(config['grace'])
+        self.timeout = int(config.get('timeout', 120))
+
+    def run(self, *args, data=None, tab=False):
+        """One doveadm call. Returns (exit status, what it printed) as bytes."""
+        command = self.doveadm + (['-f', 'tab'] if tab else []) + list(args)
+        done = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=self.timeout)
+        return done.returncode, done.stdout
+
+    def rows(self, *args):
+        """The lines of a table doveadm printed, without its head."""
+        _, out = self.run(*args, tab=True)
+        return [line.split('\t') for line in out.decode('utf-8', 'replace').split('\n')[1:] if line]
+
+    def timed(self):
+        """(user, uid) of every entry that names a time, over all mailboxes."""
+        found = []
+        for row in self.rows('mailbox', 'metadata', 'list', '-A', '-s', self.folder, self.prefix):
+            if len(row) == 2 and UID.match(row[1].lstrip('/')):
+                found.append((row[0], row[1].lstrip('/')))
+        return found
+
+    def due_at(self, user, uid):
+        """When the mail is due, as seconds; 0 for a time nobody can read: it is due."""
+        rows = self.rows('mailbox', 'metadata', 'get', '-u', user, self.folder, '%s/%s' % (self.prefix, uid))
+        value = rows[0][0].strip() if rows and rows[0] else ''
+        if not TIME.match(value):
+            return 0
+        try:
+            return datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return 0
+
+    def forget(self, user, uid):
+        self.run('mailbox', 'metadata', 'unset', '-u', user, self.folder, '%s/%s' % (self.prefix, uid))
+
+    def waiting_long(self):
+        """(user, uid) of every mail that has been in the folder for longer than the grace."""
+        rows = self.rows('fetch', '-A', 'uid', 'mailbox', self.folder, 'savedbefore', '%dsecs' % self.grace)
+        return [(row[0], row[1]) for row in rows if len(row) == 2 and UID.match(row[1])]
+
+    def bring_back(self, user, uid):
+        """Puts one mail back into the inbox. True when it is there or was gone already."""
+        rows = self.rows('fetch', '-u', user, 'flags', 'mailbox', self.folder, 'uid', uid)
+        if not rows:
+            return True
+        flags = [flag for flag in rows[0][0].split() if flag not in DROPPED and FLAG.match(flag)]
+        status, out = self.run('-f', 'flow', 'fetch', '-u', user, 'text', 'mailbox', self.folder, 'uid', uid)
+        # "text=" in front and one line end behind, as doveadm frames a field
+        if status != 0 or not out.startswith(b'text=') or not out.endswith(b'\n'):
+            return False
+        text = out[5:-1]
+        before = self.rows('mailbox', 'status', '-u', user, 'uidnext', self.inbox)
+        status, _ = self.run('save', '-u', user, '-m', self.inbox, data=text)
+        if status != 0:
+            return False
+        if flags and before and len(before[0]) == 2 and UID.match(before[0][1]):
+            self.keep_flags(user, before[0][1], len(text), flags)
+        self.run('expunge', '-u', user, 'mailbox', self.folder, 'uid', uid)
+        return True
+
+    def keep_flags(self, user, first, size, flags):
+        """Sets the flags on the copy: the one new mail of that size, where there is exactly one."""
+        rows = self.rows('fetch', '-u', user, 'uid size.physical', 'mailbox', self.inbox, 'uid', '%s:*' % first)
+        new = [row[0] for row in rows if len(row) == 2 and UID.match(row[0]) and int(first) <= int(row[0]) and row[1] == str(size)]
+        if len(new) == 1:
+            self.run('flags', 'add', '-u', user, ' '.join(flags), 'mailbox', self.inbox, 'uid', new[0])
+
+
+def main():
+    with open(sys.argv[1]) as file:
+        mail = Mail(json.load(file))
+    now = time.time()
+    back = failed = 0
+    timed = set()
+    for user, uid in mail.timed():
+        timed.add((user, uid))
+        if mail.due_at(user, uid) > now:
+            continue
+        if mail.bring_back(user, uid):
+            mail.forget(user, uid)
+            back += 1
+        else:
+            failed += 1
+    for user, uid in mail.waiting_long():
+        if (user, uid) in timed:
+            continue
+        if mail.bring_back(user, uid):
+            back += 1
+        else:
+            failed += 1
+    if back or failed:
+        # numbers only: no address and nothing of a mail reaches the journal
+        print('mail-due: %d back in the inbox, %d not yet' % (back, failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

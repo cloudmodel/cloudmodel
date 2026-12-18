@@ -1,0 +1,11 @@
+# Written by CloudModel. Puts mail that was put aside until a time back
+# into the inbox once the time has come.
+[Unit]
+Description=Bring back mail that is due
+After=dovecot.service
+Requires=dovecot.service
+
+[Service]
+Type=oneshot
+ExecStart=<%= CloudModel::Services::Mail::DUE_SCRIPT %> <%= CloudModel::Services::Mail::DUE_CONFIG %>
+TimeoutStartSec=600

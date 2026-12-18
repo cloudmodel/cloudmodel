@@ -50,6 +50,22 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should not install the return of mail that is due unless mail may be put aside' do
+      expect(subject).not_to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-due', any_args)
+      subject.write_config
+    end
+
+    it 'should install the script that brings back mail that is due, with its settings, unit and timer' do
+      model.deferred_mail = true
+      locals = { guest: guest, model: model }
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /command -v python3 .*apt-get install -y python3/, anything)
+      expect(subject).to receive(:upload_to_guest).with(/"folder": "Snoozed"/, '/etc/mail/due.json', '0644')
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-due', '/usr/local/sbin/mail-due', 0755, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-due.service', '/etc/systemd/system/mail-due.service', 0644, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-due.timer', '/etc/systemd/system/mail-due.timer', 0644, locals)
+      subject.write_config
+    end
+
     it 'should render the Postfix configuration and compile its tables' do
       locals = { guest: guest, model: model }
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
@@ -216,6 +232,15 @@ describe CloudModel::Workers::Services::MailWorker do
         expect(model).not_to receive(:generate_dkim_keys)
         subject.write_config
       end
+    end
+  end
+
+  describe 'auto_start with mail that is put aside' do
+    it 'should enable the timer for mail that is due' do
+      model.deferred_mail = true
+      allow(host).to receive(:exec)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{ln -sf /etc/systemd/system/mail-due.timer /etc/systemd/system/timers.target.wants/}, anything)
+      subject.auto_start
     end
   end
 

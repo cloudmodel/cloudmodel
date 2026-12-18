@@ -147,6 +147,12 @@ namespace inbox {
     fts_autoindex = no
 <% end -%>
   }
+<% if model.deferred_mail -%>
+  # mail that is put aside until a time waits here
+  mailbox <%= CloudModel::Services::Mail::DUE_FOLDER %> {
+    auto = subscribe
+  }
+<% end -%>
   mailbox Junk {
     special_use = \Junk
     auto = subscribe
@@ -184,6 +190,19 @@ language de {
 }
 fts flatcurve {
   substring_search = no
+}
+<% end -%>
+<% if model.deferred_mail -%>
+
+# Small values kept with a folder beside its mail (METADATA): the time a
+# mail that was put aside is due at. They lie next to the mail.
+mail_attribute {
+  dict file {
+    path = %{home}/dovecot-attributes
+  }
+}
+protocol imap {
+  imap_metadata = yes
 }
 <% end -%>
 <% if model.quota? -%>

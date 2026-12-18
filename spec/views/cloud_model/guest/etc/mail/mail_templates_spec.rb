@@ -113,6 +113,25 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'mail that is put aside until a time' do
+    it 'has no folder and no metadata unless the service is asked for it' do
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/Snoozed|imap_metadata|mail_attribute/)
+    end
+
+    it 'gets a folder to wait in, and the times are kept with it as metadata next to the mail' do
+      model.deferred_mail = true
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to match(/^  mailbox Snoozed \{\n    auto = subscribe\n  \}/)
+      expect(conf).to match(/^mail_attribute \{\n  dict file \{\n    path = %\{home\}\/dovecot-attributes\n  \}\n\}\nprotocol imap \{\n  imap_metadata = yes\n\}/)
+    end
+
+    it 'is looked through every minute by a script that needs Dovecot' do
+      expect(render_template('systemd/system/mail-due_timer')).to include "OnUnitInactiveSec=1min\n"
+      service = render_template('systemd/system/mail-due_service')
+      expect(service).to include "ExecStart=/usr/local/sbin/mail-due /etc/mail/due.json\n", "Requires=dovecot.service\n"
+    end
+  end
+
   describe 'searching mail by its text' do
     it 'is left to Dovecot reading every mail unless the service keeps an index' do
       expect(render_template('dovecot/dovecot_conf')).not_to match(/\bfts|^language/)
