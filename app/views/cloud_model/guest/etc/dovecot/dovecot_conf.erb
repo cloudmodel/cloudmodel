@@ -102,12 +102,29 @@ service auth {
 
 protocol lmtp {
   postmaster_address = <%= model.postmaster_address %>
-<% if model.spam_filter || model.user_rules -%>
+<% if model.spam_filter || model.user_rules || model.notice? -%>
   mail_plugins {
+<% if model.spam_filter || model.user_rules -%>
     sieve = yes
+<% end -%>
+<% if model.notice? -%>
+    mail_lua = yes
+    notify = yes
+    push_notification = yes
+    push_notification_lua = yes
+<% end -%>
   }
 <% end -%>
 }
+<% if model.notice? -%>
+
+# After a delivery a script says that mail came for the mailbox, and
+# nothing of the mail.
+push_notification lua {
+  driver = lua
+  lua_file = <%= CloudModel::Services::Mail::NOTICE_SCRIPT %>
+}
+<% end -%>
 <% if model.spam_filter -%>
 
 # What the filter marked as junk is filed into Junk on delivery.

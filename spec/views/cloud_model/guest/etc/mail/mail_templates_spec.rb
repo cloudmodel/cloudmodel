@@ -113,6 +113,54 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the notice that mail came' do
+    it 'is not there unless the service names where to say it' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).not_to match(/push_notification|mail_lua|notify/)
+    end
+
+    it 'is a script Dovecot runs after a delivery, and only there' do
+      model.notice_url = 'https://webmail.example.com/push/mail'
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "protocol lmtp {\n  postmaster_address = postmaster@example.com\n  mail_plugins {\n    sieve = yes\n    mail_lua = yes\n    notify = yes\n    push_notification = yes\n    push_notification_lua = yes\n  }\n}\n"
+      expect(conf).to include "push_notification lua {\n  driver = lua\n  lua_file = /etc/dovecot/mail-notice.lua\n}\n"
+      expect(conf.scan('push_notification = yes').size).to eq 1
+    end
+
+    it 'needs neither the filter nor rules of users' do
+      model.notice_url = 'https://webmail.example.com/push/mail'
+      model.spam_filter = false
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "  mail_plugins {\n    mail_lua = yes\n    notify = yes\n    push_notification = yes\n    push_notification_lua = yes\n  }\n"
+      expect(conf).not_to match(/^\s*sieve = yes/)
+    end
+
+    it 'says whose mailbox and which folder, shows the token from its file, and waits two seconds at most' do
+      model.notice_url = 'https://webmail.example.com/push/mail'
+      model.valid?
+      script = render_template('dovecot/mail-notice_lua')
+      expect(script).to include %(local url = "https://webmail.example.com/push/mail"\n)
+      expect(script).to include %(local token_file = "/etc/dovecot/mail-notice.token"\n)
+      expect(script).not_to include model.notice_token
+      expect(script).to include %(request_timeout = "2s", request_max_attempts = 1)
+      expect(script).to include %q(request:set_payload('{"mailbox":' .. quoted(ctx.address) .. ',"folder":' .. quoted(ctx.folder) .. '}'))
+      expect(script).to include 'function dovecot_lua_notify_event_message_new(ctx, event)'
+      expect(script).not_to match(/event\.(from|subject|snippet|to)\b/)
+    end
+
+    it 'tells nobody about junk, the trash, drafts, sent mail and mail that waits for its time' do
+      model.notice_url = 'https://webmail.example.com/push/mail'
+      script = render_template('dovecot/mail-notice_lua')
+      %w[Junk Trash Drafts Sent Snoozed Scheduled].each { |folder| expect(script).to include %(["#{folder}"] = true) }
+      expect(script).not_to include '["INBOX"]'
+    end
+
+    it 'names the address as it is, also one with a query' do
+      model.notice_url = 'https://webmail.example.com/push/mail?a=1&b=2'
+      expect(render_template('dovecot/mail-notice_lua')).to include %(local url = "https://webmail.example.com/push/mail?a=1&b=2"\n)
+    end
+  end
+
   describe 'mail that is put aside until a time' do
     it 'has no folder and no metadata unless the service is asked for it' do
       expect(render_template('dovecot/dovecot_conf')).not_to match(/Snoozed|Scheduled|imap_metadata|mail_attribute/)

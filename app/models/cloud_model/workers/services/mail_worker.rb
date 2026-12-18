@@ -35,6 +35,7 @@ module CloudModel
 
           render_to_guest "/cloud_model/guest/etc/dovecot/dovecot.conf", "/etc/dovecot/dovecot.conf", 0644, locals
           write_due if @model.deferred_mail
+          write_notice if @model.notice?
           # the password hashes: for root and Dovecot's auth process only
           render_to_guest "/cloud_model/guest/etc/dovecot/users", "/etc/dovecot/users", 0640, locals
           chroot! @guest.deploy_path, "chown root:dovecot /etc/dovecot/users && chmod 640 /etc/dovecot/users", "Failed to protect the Dovecot user file"
@@ -121,6 +122,16 @@ module CloudModel
           render_to_guest "/cloud_model/guest/usr/local/sbin/mail-directory-sync", mail::DIRECTORY_SCRIPT, 0755, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.service", "/etc/systemd/system/mail-directory-sync.service", 0644, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-directory-sync.timer", "/etc/systemd/system/mail-directory-sync.timer", 0644, locals
+        end
+
+        # Dovecot says that mail came: the script it runs after a delivery,
+        # and the token, which the user that delivers has to read.
+        def write_notice
+          mail = CloudModel::Services::Mail
+          comment_sub_step "Config the notice that mail came to #{@model.notice_url}"
+          render_to_guest "/cloud_model/guest/etc/dovecot/mail-notice.lua", mail::NOTICE_SCRIPT, 0644, guest: @guest, model: @model
+          upload_to_guest "#{@model.notice_token}\n", mail::NOTICE_TOKEN_FILE, "0640"
+          chroot! @guest.deploy_path, "chown root:#{mail::VMAIL_USER} #{mail::NOTICE_TOKEN_FILE} && chmod 640 #{mail::NOTICE_TOKEN_FILE}", "Failed to protect the token of the mail notice"
         end
 
         # Mail that is put aside until a time is brought back by a script

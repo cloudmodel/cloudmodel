@@ -235,6 +235,30 @@ describe CloudModel::Workers::Services::MailWorker do
     end
   end
 
+  describe 'write_config with a notice that mail came' do
+    before do
+      allow(subject).to receive(:render_to_guest)
+      allow(subject).to receive(:upload_to_guest)
+      allow(subject).to receive(:chroot!)
+      allow(model).to receive(:save).and_return true
+    end
+
+    it 'should write no script and no token unless the service names where to say it' do
+      expect(subject).not_to receive(:render_to_guest).with(%r{mail-notice}, anything, anything, anything)
+      expect(subject).not_to receive(:upload_to_guest).with(anything, '/etc/dovecot/mail-notice.token', anything)
+      subject.write_config
+    end
+
+    it 'should write the script and the token, the token readable by the user that delivers and nobody else' do
+      model.notice_url = 'https://webmail.example.com/push/mail'
+      model.valid?
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/mail-notice.lua', '/etc/dovecot/mail-notice.lua', 0644, guest: guest, model: model)
+      expect(subject).to receive(:upload_to_guest).with("#{model.notice_token}\n", '/etc/dovecot/mail-notice.token', '0640')
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chown root:vmail /etc/dovecot/mail-notice.token && chmod 640 /etc/dovecot/mail-notice.token', anything)
+      subject.write_config
+    end
+  end
+
   describe 'auto_start with mail that is put aside' do
     it 'should enable the timer for mail that is due' do
       model.deferred_mail = true

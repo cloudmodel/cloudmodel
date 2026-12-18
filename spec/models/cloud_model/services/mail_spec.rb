@@ -271,6 +271,45 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'notice that mail came' do
+    it { expect(subject).to have_field(:notice_url).of_type(String) }
+    it { expect(subject).to have_field(:notice_token).of_type(String) }
+
+    it 'should be off without an address' do
+      subject.valid?
+      expect(subject.notice?).to eq false
+      expect(subject.notice_token).to be_nil
+      expect(subject.notice_token_digest).to be_nil
+    end
+
+    it 'should make a token once an address is set, and keep it' do
+      subject.notice_url = ' https://webmail.example.com/push/mail '
+      subject.valid?
+      token = subject.notice_token
+      expect(subject.notice_url).to eq 'https://webmail.example.com/push/mail'
+      expect(subject.notice?).to eq true
+      expect(token).to match(/\A[A-Za-z0-9_-]{43}\z/)
+      subject.valid?
+      expect(subject.notice_token).to eq token
+      expect(subject.notice_token_digest).to eq Digest::SHA256.hexdigest(token)
+    end
+
+    it 'should have a token of its own, not the one of the directory' do
+      subject.directory_url = 'https://webmail.example.com/directory/export'
+      subject.notice_url = 'https://webmail.example.com/push/mail'
+      subject.valid?
+      expect(subject.notice_token).not_to eq subject.directory_token
+    end
+
+    it 'should want an https address that can stand in a script' do
+      ['http://webmail.example.com/push/mail', 'https://webmail.example.com/a"b', 'https://webmail.example.com/a\\b', 'https://webmail.example.com/a b'].each do |url|
+        subject.notice_url = url
+        subject.valid?
+        expect(subject.errors[:notice_url]).not_to be_empty, url
+      end
+    end
+  end
+
   describe 'effective_hostname' do
     it { expect(subject.effective_hostname).to eq 'mail.example.com' }
 

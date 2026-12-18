@@ -171,6 +171,19 @@ module CloudModel
       #     is given {#directory_token_digest}, not the token.
       field :directory_token, type: String, default: nil
 
+      # @!attribute [rw] notice_url
+      #   @return [String, nil] where the guest says that mail came for a
+      #     mailbox, so that somebody (a webmailer) can tell its user who
+      #     has no mail program open: an HTTPS address that takes the POST
+      #     described in {#notice?}. Blank: nobody is told.
+      field :notice_url, type: String, default: nil
+
+      # @!attribute [rw] notice_token
+      #   @return [String, nil] the bearer token the guest shows there;
+      #     made when a {#notice_url} is set. The other side is given
+      #     {#notice_token_digest}, not the token.
+      field :notice_token, type: String, default: nil
+
       # @!attribute [rw] ssl_cert
       #   @return [CloudModel::Certificate, nil] certificate of {#effective_hostname}
       belongs_to :ssl_cert, class_name: 'CloudModel::Certificate', optional: true
@@ -246,6 +259,14 @@ module CloudModel
       SEND_JOURNAL = "#{VMAIL_DIR}/.mail-due".freeze
       SEND_OVERDUE = 86_400
 
+      # Telling that mail came: the script Dovecot runs after a delivery,
+      # the token it shows, how long it waits for an answer (a delivery
+      # waits with it), and the folders nobody is told about.
+      NOTICE_SCRIPT = '/etc/dovecot/mail-notice.lua'.freeze
+      NOTICE_TOKEN_FILE = '/etc/dovecot/mail-notice.token'.freeze
+      NOTICE_TIMEOUT = 2
+      NOTICE_QUIET_FOLDERS = (%w[Junk Trash Drafts Sent] + [DUE_FOLDER, SEND_FOLDER]).freeze
+
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
       SUBMISSIONS_PORT = 465
@@ -261,12 +282,14 @@ module CloudModel
 
       before_validation :normalize_lists
       before_validation :ensure_directory_token
+      before_validation :ensure_notice_token
 
       validates :hostname, format: { with: DOMAIN_FORMAT }, allow_blank: true
       validates :oauth2_introspection_url, format: { with: %r{\Ahttps?://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :oauth2_username_attribute, format: { with: /\A[A-Za-z0-9_.-]+\z/ }
       validate :oauth2_ca_must_be_certificates
       validates :directory_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
+      validates :notice_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
@@ -339,6 +362,24 @@ module CloudModel
       #   directory is told to accept
       def directory_token_digest
         Digest::SHA256.hexdigest(directory_token) if directory_token.present?
+      end
+
+      # Whether somebody is told when mail came. After Dovecot has put a
+      # mail into a mailbox (not into junk, the trash and the like) it
+      # sends `POST <notice_url>` with `Authorization: Bearer <token>` and
+      # the JSON body `{"mailbox": "<address>", "folder": "<folder>"}`:
+      # whose mailbox, and where the mail went. Nothing of the mail itself
+      # leaves the guest. The answer does not matter to the delivery; one
+      # that does not come holds a delivery up for {NOTICE_TIMEOUT} seconds.
+      # @return [Boolean]
+      def notice?
+        notice_url.present?
+      end
+
+      # @return [String, nil] SHA-256 of the token, in hex: what the other
+      #   side is told to accept
+      def notice_token_digest
+        Digest::SHA256.hexdigest(notice_token) if notice_token.present?
       end
 
       # @param size [String, Numeric, nil] bytes, or a number with a unit; blank for none
@@ -572,6 +613,11 @@ module CloudModel
       def ensure_directory_token
         self.directory_url = directory_url.to_s.strip.presence
         self.directory_token = SecureRandom.urlsafe_base64(32) if directory? && directory_token.blank?
+      end
+
+      def ensure_notice_token
+        self.notice_url = notice_url.to_s.strip.presence
+        self.notice_token = SecureRandom.urlsafe_base64(32) if notice? && notice_token.blank?
       end
 
       def normalize_lists

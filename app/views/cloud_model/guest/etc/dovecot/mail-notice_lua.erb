@@ -1,0 +1,57 @@
+-- Written by the deploy; changes made here are lost with the next one.
+--
+-- Says that mail came: after a delivery into a mailbox, one POST with the
+-- address of the mailbox and the folder the mail went to. Nothing of the
+-- mail leaves the guest. What the other side answers changes nothing about
+-- the delivery; when it does not answer, the delivery goes on after
+-- <%= CloudModel::Services::Mail::NOTICE_TIMEOUT %> seconds.
+local url = "<%= raw model.notice_url %>"
+local token_file = "<%= CloudModel::Services::Mail::NOTICE_TOKEN_FILE %>"
+-- folders nobody is told about
+local quiet = { <%= raw CloudModel::Services::Mail::NOTICE_QUIET_FOLDERS.map { |folder| %(["#{folder}"] = true) }.join(', ') %> }
+local client = nil
+local token = nil
+
+-- a JSON string: quotes, backslashes and control characters by their number
+local function quoted(text)
+  return '"' .. tostring(text):gsub('[%c"\\]', function(char) return string.format("\\u%04x", char:byte()) end) .. '"'
+end
+
+local function bearer()
+  if token == nil then
+    local file = io.open(token_file, "r")
+    if file then
+      token = (file:read("*l") or ""):gsub("%s+$", "")
+      file:close()
+    end
+  end
+  return token
+end
+
+function dovecot_lua_notify_begin_txn(user)
+  return { address = user.username }
+end
+
+function dovecot_lua_notify_event_message_new(ctx, event)
+  if ctx.folder == nil and not quiet[event.mailbox] then
+    ctx.folder = event.mailbox
+  end
+end
+
+function dovecot_lua_notify_end_txn(ctx, success)
+  if not success or ctx.folder == nil or bearer() == nil or bearer() == "" then
+    return
+  end
+  if client == nil then
+    client = dovecot.http.client({ request_timeout = "<%= CloudModel::Services::Mail::NOTICE_TIMEOUT %>s", request_max_attempts = 1 })
+  end
+  local request = client:request({ url = url, method = "POST" })
+  request:add_header("Authorization", "Bearer " .. bearer())
+  request:add_header("Content-Type", "application/json")
+  request:set_payload('{"mailbox":' .. quoted(ctx.address) .. ',"folder":' .. quoted(ctx.folder) .. '}')
+  local response = request:submit()
+  if response:status() >= 300 then
+    -- the number only: an address is none of the log's business
+    dovecot.i_warning("mail notice: the endpoint answered " .. tostring(response:status()))
+  end
+end
