@@ -11,7 +11,9 @@ An export that lost more than half of its entries is refused until
 A mailbox of the export may name members: logins that open it beside their
 own mailbox. Each gets the rights of a shared mailbox (Dovecot's ACL files
 in every folder of the mailbox, and the list of who sees which mailbox) and
-may send under its addresses; nobody else keeps a right there.
+may send under its addresses; nobody else keeps a right there. Where the
+settings name a directory for it, each shared mailbox gets a file of its
+members there: Dovecot lets those change the rules of the mailbox.
 
 The export may carry app passwords: hashes a login of the directory may
 log in with besides its token. Each login has as many as there are password
@@ -285,6 +287,33 @@ def share(config, shared):
     return changed
 
 
+def rule_logins(config, shared):
+    """Writes who may change the rules of which shared mailbox: a file per
+    mailbox, named by its address, with a line per member. No line holds a
+    password, so Dovecot takes such a login with a token only. A mailbox
+    that has no member any more loses its file.
+    @return whether anything changed"""
+    directory = config['rule_login_dir']
+    group = config.get('rule_login_group')
+    if not os.path.isdir(directory):
+        os.makedirs(directory, mode=0o750)
+        if group is not None and os.geteuid() == 0:
+            import grp
+            for path in (directory, os.path.dirname(directory)):
+                os.chown(path, 0, grp.getgrnam(group).gr_gid)
+                os.chmod(path, 0o750)
+    changed = False
+    wanted = {box: members for box, (_, members) in shared.items() if members}
+    for name in sorted(os.listdir(directory)):
+        if name not in wanted and not name.endswith('.new'):
+            os.remove(os.path.join(directory, name))
+            changed = True
+    for box in sorted(wanted):
+        if write(os.path.join(directory, box), ['%s:%s' % (member, NO_PASSWORD) for member in wanted[box]], 0o640, group):
+            changed = True
+    return changed
+
+
 def main(config_path):
     with open(config_path) as handle:
         config = json.load(handle)
@@ -326,6 +355,8 @@ def main(config_path):
             changed.append('app passwords')
     if config.get('shared_map_file') and share(config, files['shared']):
         changed.append('shared mailboxes')
+    if config.get('rule_login_dir') and rule_logins(config, files['shared']):
+        changed.append('rule logins')
     for table in ('vmailbox', 'virtual', 'sender_login'):
         path = os.path.join(config['postfix_dir'], table)
         if write(path, files[table], 0o644) or not os.path.exists(path + '.db'):

@@ -238,6 +238,14 @@ module CloudModel
       SHARED_MAP_FILE = '/etc/dovecot/shared-mailboxes'.freeze
       # What Dovecot lists the mailboxes shared with a login under.
       SHARED_PREFIX = 'shared/'.freeze
+      # The rules of a shared mailbox: a member changes them by logging in
+      # to the rules service as the mailbox, with its own token, written
+      # as <mailbox><separator><login>. Who may do so for which mailbox is
+      # a file per mailbox, written by the sync; there is a directory per
+      # service that takes such a login, and only the one of the rules.
+      RULE_LOGIN_DIR = '/etc/dovecot/rule-logins'.freeze
+      RULE_LOGIN_SERVICE = 'sieve'.freeze
+      RULE_LOGIN_SEPARATOR = '*'.freeze
 
       # Mail that is put aside until a time: the folder it waits in, the
       # entry of the folder's metadata that names the time of a mail (the
@@ -363,6 +371,14 @@ module CloudModel
         directory_url.present?
       end
 
+      # Whether a member of a shared mailbox can change its rules: where
+      # there are shared mailboxes (the directory), rules of users, and
+      # tokens to tell who asks. A password never opens this way in.
+      # @return [Boolean]
+      def rule_logins?
+        directory? && user_rules && oauth2?
+      end
+
       # @return [String, nil] SHA-256 of the token, in hex: what the
       #   directory is told to accept
       def directory_token_digest
@@ -432,6 +448,7 @@ module CloudModel
           postfix_dir: '/etc/postfix', postmap: '/usr/sbin/postmap', timeout: 15, guard_from: 4,
           app_password_files: self.class.app_password_files,
           shared_map_file: SHARED_MAP_FILE, shared_map_group: VMAIL_USER,
+          rule_login_dir: (rule_logins? ? "#{RULE_LOGIN_DIR}/#{RULE_LOGIN_SERVICE}" : nil), rule_login_group: 'dovecot',
           quota: quota?
         }
       end

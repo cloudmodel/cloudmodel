@@ -113,6 +113,32 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the rules of a shared mailbox' do
+    before do
+      model.user_rules = true
+      model.directory_url = 'https://webmail.example.com/directory/export'
+      model.oauth2_introspection_url = 'https://login.example.com/oauth/introspect'
+    end
+
+    it 'are opened by a member that logs in as the mailbox, to the rules service only and never past a failed lookup' do
+      conf = render_template('dovecot/dovecot_conf')
+
+      expect(conf).to include "auth_master_user_separator = *\n"
+      expect(conf).to include "passdb members {\n  driver = passwd-file\n  master = yes\n  passwd_file_path = /etc/dovecot/rule-logins/%{protocol}/%{login_user}\n" \
+                              "  result_failure = return-fail\n  result_internalfail = return-fail\n}\n"
+    end
+
+    it 'need shared mailboxes, rules of users and tokens' do
+      [-> { model.user_rules = false }, -> { model.directory_url = nil }, -> { model.oauth2_introspection_url = nil }].each do |without|
+        model.user_rules = true
+        model.directory_url = 'https://webmail.example.com/directory/export'
+        model.oauth2_introspection_url = 'https://login.example.com/oauth/introspect'
+        without.call
+        expect(render_template('dovecot/dovecot_conf')).not_to match(/auth_master_user_separator|passdb members/)
+      end
+    end
+  end
+
   describe 'senders a user allows' do
     it 'are a script of the user that runs before the junk rule' do
       model.user_rules = true

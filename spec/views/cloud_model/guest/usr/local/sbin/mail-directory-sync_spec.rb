@@ -215,6 +215,56 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-directory-sync', type: :vi
       expect(out).not_to include 'shared mailboxes'
     end
 
+    describe 'whose rules a member changes' do
+      let(:logins) { "#{dir}/rule-logins/sieve" }
+
+      before do
+        config = JSON.parse(File.read("#{dir}/config.json"))
+        File.write "#{dir}/config.json", config.merge(rule_login_dir: logins).to_json
+      end
+
+      it 'get a file of their members, without a password in it' do
+        out, status = run_sync
+
+        expect(status).to eq(0), out
+        expect(Dir.children(logins)).to eq ['team@example.com']
+        expect(File.read("#{logins}/team@example.com").lines.map(&:chomp)).to eq ['ada.l@login.example:{CRYPT}*', 'fixed@example.com:{CRYPT}*']
+        expect(File.stat("#{logins}/team@example.com").mode & 0777).to eq 0640
+        expect(out).to include 'rule logins'
+      end
+
+      it 'lose a member, and the file with the last one' do
+        run_sync
+        @state[:export] = shared_export.merge(mailboxes: [shared_export[:mailboxes][0].merge(members: ['fixed@example.com']), shared_export[:mailboxes][1]])
+        run_sync
+        expect(File.read("#{logins}/team@example.com")).to eq "fixed@example.com:{CRYPT}*\n"
+
+        @state[:export] = shared_export.merge(mailboxes: [shared_export[:mailboxes][0].merge(members: []), shared_export[:mailboxes][1]])
+        out, status = run_sync
+        expect(status).to eq(0), out
+        expect(Dir.children(logins)).to eq []
+      end
+
+      it 'lose the file with the mailbox, and say nothing the second time' do
+        run_sync
+        out, = run_sync
+        expect(out).not_to include 'rule logins'
+
+        @state[:export] = shared_export.merge(mailboxes: [shared_export[:mailboxes][1]])
+        File.write "#{dir}/state/accept-next", ''
+        out, status = run_sync
+        expect(status).to eq(0), out
+        expect(Dir.children(logins)).to eq []
+      end
+    end
+
+    it 'writes no such files where the settings name no place for them' do
+      out, status = run_sync
+      expect(status).to eq(0), out
+      expect(File.exist?("#{dir}/rule-logins")).to eq false
+      expect(out).not_to include 'rule logins'
+    end
+
     it 'does without it where the settings name no list' do
       config = JSON.parse(File.read("#{dir}/config.json"))
       File.write "#{dir}/config.json", config.except('shared_map_file').to_json

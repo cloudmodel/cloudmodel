@@ -269,6 +269,20 @@ describe CloudModel::Services::Mail do
       expect(config[:app_password_files]).to eq (1..5).map { |slot| "/etc/dovecot/app-passwords.#{slot}" }
       expect(config).to include shared_map_file: '/etc/dovecot/shared-mailboxes', shared_map_group: 'vmail'
     end
+
+    it 'should name the place of the rule logins only where a member can change the rules of a shared mailbox' do
+      subject.directory_url = 'https://webmail.example.com/directory/export'
+      expect(subject.rule_logins?).to eq false
+      expect(subject.directory_config[:rule_login_dir]).to eq nil
+
+      subject.user_rules = true
+      subject.oauth2_introspection_url = 'https://login.example.com/oauth/introspect'
+      expect(subject.rule_logins?).to eq true
+      expect(subject.directory_config).to include rule_login_dir: '/etc/dovecot/rule-logins/sieve', rule_login_group: 'dovecot'
+
+      subject.directory_url = nil
+      expect(subject.rule_logins?).to eq false
+    end
   end
 
   describe 'notice that mail came' do

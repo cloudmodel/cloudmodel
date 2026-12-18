@@ -30,6 +30,23 @@ auth_mechanisms {
 <% end -%>
 }
 
+<% if model.rule_logins? -%>
+# The rules of a shared mailbox: a member logs in to the rules service as
+# the mailbox, <mailbox><%= CloudModel::Services::Mail::RULE_LOGIN_SEPARATOR %><login>, with its own token. Who may is a file per
+# mailbox, written by the directory sync; a login that is not in it is
+# refused and never falls back to its own mailbox. The files hold no
+# password, so only a token gets in, and there is a directory for the rules
+# service alone: such a login reads no mail and sends none.
+auth_master_user_separator = <%= CloudModel::Services::Mail::RULE_LOGIN_SEPARATOR %>
+passdb members {
+  driver = passwd-file
+  master = yes
+  passwd_file_path = <%= CloudModel::Services::Mail::RULE_LOGIN_DIR %>/%{protocol}/%{login_user}
+  result_failure = return-fail
+  result_internalfail = return-fail
+}
+
+<% end -%>
 <% if model.directory? -%>
 # App passwords from the directory: a login may have several, one per file.
 # They are asked before the user file, which leads a login to its mailbox
