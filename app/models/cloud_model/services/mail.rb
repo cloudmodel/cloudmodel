@@ -259,6 +259,11 @@ module CloudModel
       SEND_JOURNAL = "#{VMAIL_DIR}/.mail-due".freeze
       SEND_OVERDUE = 86_400
 
+      # Senders a user allows: the name of the script among a user's own
+      # (kept over ManageSieve, {#user_rules}) that Dovecot runs before the
+      # junk rule. What it files itself is not judged by that rule.
+      ALLOWED_SENDERS_SCRIPT = 'allowed-senders'.freeze
+
       # Telling that mail came: the script Dovecot runs after a delivery,
       # the token it shows, how long it waits for an answer (a delivery
       # waits with it), and the folders nobody is told about.

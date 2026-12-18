@@ -113,6 +113,26 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'senders a user allows' do
+    it 'are a script of the user that runs before the junk rule' do
+      model.user_rules = true
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to include "sieve_script allowed {\n  type = before\n  path = ~/sieve/allowed-senders.sieve\n  precedence = 10\n}\n"
+      expect(conf).to include "sieve_script spam {\n  type = before\n  path = /etc/dovecot/sieve/spam.sieve\n  precedence = 20\n}\n"
+      expect(conf.index('sieve_script allowed {')).to be < conf.index('sieve_script spam {')
+    end
+
+    it 'are not asked where users keep no rules' do
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'sieve_script allowed'
+    end
+
+    it 'are not asked where nothing is filed as junk' do
+      model.user_rules = true
+      model.spam_filter = false
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/sieve_script (allowed|spam)/)
+    end
+  end
+
   describe 'the notice that mail came' do
     it 'is not there unless the service names where to say it' do
       conf = render_template('dovecot/dovecot_conf')
@@ -290,7 +310,7 @@ RSpec.describe 'mail guest templates', type: :view do
     it 'files what is marked as junk into Junk before a user\'s own rules' do
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).to match(/protocol lmtp \{[^}]*mail_plugins \{\n\s+sieve = yes/m)
-      expect(conf).to match(%r{sieve_script spam \{\n  type = before\n  path = /etc/dovecot/sieve/spam.sieve\n\}})
+      expect(conf).to match(%r{sieve_script spam \{\n  type = before\n  path = /etc/dovecot/sieve/spam.sieve\n  precedence = 20\n\}})
       sieve = render_template('dovecot/sieve/spam_sieve')
       expect(sieve).to include 'if header :is "X-Spam" "Yes" {'
       expect(sieve).to include 'fileinto :create "Junk";'

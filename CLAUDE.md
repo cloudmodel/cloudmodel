@@ -182,6 +182,8 @@ A mail service with a `notice_url` says when mail came, for whoever wants to tel
 
 A mail service with `user_rules` lets everybody keep Sieve scripts for the own mailbox: Dovecot offers ManageSieve (`Mail::SIEVE_PORT`, STARTTLS, the logins of IMAP, in the ban rules with it), keeps the scripts next to the mail (`~/sieve`, active `~/.dovecot.sieve`) and runs the active one on delivery after the junk rule. The deploy installs `dovecot-managesieved` where the template has none yet.
 
+With the filter on, one of those scripts has a meaning of its own: the one named `Mail::ALLOWED_SENDERS_SCRIPT` ("allowed-senders", put there like any other, active or not) runs before the junk rule (`sieve_script allowed`, `precedence` before that of the junk rule). A mail it files itself — say into the inbox, for a sender its user allows — is not judged by the junk rule and by no later script; a mail it leaves alone goes on as ever. This works per mailbox, so a mail to several people is junk for those who did not allow its sender. What such a script should ask is whether the mail is marked as junk, whether the sender is on the list and whether `Authentication-Results` (written by the filter, a sender's own header of that name is taken out) says the sender is who it claims; that is up to whoever writes the script. A mailbox without the script costs nothing: Dovecot skips what is not there (tried on 2.4.1; the compiled script is kept next to it). What the filter refuses outright never reaches a script.
+
 ### Adding a New Service
 
 1. Model: `app/models/cloud_model/services/my_service.rb` extending `Services::Base`

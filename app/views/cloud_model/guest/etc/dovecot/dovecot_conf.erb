@@ -125,12 +125,24 @@ push_notification lua {
   lua_file = <%= CloudModel::Services::Mail::NOTICE_SCRIPT %>
 }
 <% end -%>
+<% if model.spam_filter && model.user_rules -%>
+
+# Senders a user allows: a script of that name among the user's own runs
+# first and keeps what it lets through from the rule below. No such script,
+# no difference.
+sieve_script allowed {
+  type = before
+  path = ~/sieve/<%= CloudModel::Services::Mail::ALLOWED_SENDERS_SCRIPT %>.sieve
+  precedence = 10
+}
+<% end -%>
 <% if model.spam_filter -%>
 
 # What the filter marked as junk is filed into Junk on delivery.
 sieve_script spam {
   type = before
   path = /etc/dovecot/sieve/spam.sieve
+  precedence = 20
 }
 <% end -%>
 <% if model.user_rules -%>
