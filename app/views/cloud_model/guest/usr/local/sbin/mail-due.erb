@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Brings mail back that was put aside until a time.
+"""Brings mail back that was put aside until a time, and sends mail that
+was written to go out at a time.
 
 A mail waits in one folder of its mailbox; the time it is due at is kept
 with that folder as an entry of its metadata, named by the UID of the
@@ -15,20 +16,71 @@ saved to the inbox before it is taken out of the folder: when the script
 dies in between, the mail comes back twice, never not at all. A mail that
 cannot be saved (a full mailbox) stays where it is and is tried again.
 
+Mail to send later lies in a second folder as a whole, finished mail that
+names its time in a header. When the time has come the mail is handed to
+the mail server like any mail of that login: its sender has to be one the
+login may send under, the time header is taken out, the date is set, and
+a copy goes into the sent folder. No mail is sent twice: a journal keeps,
+per mail, that it is being handed over and that it was. A mail whose
+handing over was begun and never finished is not tried again - nobody
+knows whether it went - but put into the drafts, with a note in the
+inbox; so is a mail whose sender is not the login's, one without a
+readable time, and one that is long overdue (a mailbox restored from a
+backup must not send old mail).
+
 Written by CloudModel; settings in the JSON file given as first argument.
 """
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from email.utils import formatdate, getaddresses
 
 UID = re.compile(r'^[1-9][0-9]{0,9}$')
 TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 # flags that are not carried over: the mail comes back unread
 DROPPED = {'\\Seen', '\\Recent', '\\Deleted'}
 FLAG = re.compile(r'^\\?[A-Za-z0-9$_.-]+$')
+ADDRESS = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9_+-])?@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$')
+GUID = re.compile(r'^[A-Za-z0-9._,=:+-]{8,200}$')
+# as many mails are sent in one run
+SENDS = 200
+# what the note in the inbox says, by the reason a mail was not sent
+NOTES = {
+    'unclear': 'It is not known whether this mail was sent: the mail server was interrupted while handing it over. '
+               'Es ist nicht bekannt, ob diese Mail verschickt wurde: Die Uebergabe an den Mailserver wurde nicht abgeschlossen.',
+    'late': 'Its time was long past when the mail server looked. Ihr Zeitpunkt war lange vorbei, als der Mailserver nachsah.',
+    'sender': 'Its sender is not an address this login may send under. Ihr Absender ist keine Adresse, unter der diese Anmeldung senden darf.',
+    'time': 'It names no time the mail server can read. Sie nennt keinen Zeitpunkt, den der Mailserver lesen kann.',
+    'recipients': 'It names no recipient, or was sent on from elsewhere. Sie nennt keinen Empfaenger oder wurde von anderswo weitergeleitet.',
+}
+
+
+def split(text):
+    """The header lines of a mail (each with its continuation lines) and everything from the empty line on."""
+    end = text.find(b'\n\n')
+    head, rest = (text, b'') if end < 0 else (text[:end + 1], text[end + 1:])
+    lines = []
+    for line in head.split(b'\n')[:-1] if head.endswith(b'\n') else head.split(b'\n'):
+        if line[:1] in (b' ', b'\t') and lines:
+            lines[-1] += b'\n' + line
+        else:
+            lines.append(line)
+    return lines, rest
+
+
+def name_of(line):
+    return line.split(b':', 1)[0].strip().lower().decode('ascii', 'replace')
+
+
+def value_of(lines, name):
+    """The values of all header lines of that name, unfolded."""
+    return [line.split(b':', 1)[1].replace(b'\r', b'').replace(b'\n', b'').decode('utf-8', 'replace').strip()
+            for line in lines if b':' in line and name_of(line) == name]
 
 
 class Mail:
@@ -39,6 +91,18 @@ class Mail:
         self.prefix = config['entry'].rstrip('/')
         self.grace = int(config['grace'])
         self.timeout = int(config.get('timeout', 120))
+        # sending later; without a folder for it nothing is sent
+        send = config.get('send') or {}
+        self.send_folder = send.get('folder')
+        self.header = (send.get('header') or '').lower()
+        self.sent = send.get('sent', 'Sent')
+        self.drafts = send.get('drafts', 'Drafts')
+        self.sendmail = list(send.get('sendmail') or [])
+        self.sender_lookup = list(send.get('sender_lookup') or [])
+        self.sender_map = send.get('sender_map')
+        self.journal = send.get('journal')
+        self.overdue = int(send.get('overdue', 86400))
+        self.notice_from = send.get('notice_from', 'postmaster')
 
     def run(self, *args, data=None, tab=False):
         """One doveadm call. Returns (exit status, what it printed) as bytes."""
@@ -98,12 +162,147 @@ class Mail:
         self.run('expunge', '-u', user, 'mailbox', self.folder, 'uid', uid)
         return True
 
-    def keep_flags(self, user, first, size, flags):
+    def keep_flags(self, user, first, size, flags, folder=None):
         """Sets the flags on the copy: the one new mail of that size, where there is exactly one."""
-        rows = self.rows('fetch', '-u', user, 'uid size.physical', 'mailbox', self.inbox, 'uid', '%s:*' % first)
+        folder = folder or self.inbox
+        rows = self.rows('fetch', '-u', user, 'uid size.physical', 'mailbox', folder, 'uid', '%s:*' % first)
         new = [row[0] for row in rows if len(row) == 2 and UID.match(row[0]) and int(first) <= int(row[0]) and row[1] == str(size)]
         if len(new) == 1:
-            self.run('flags', 'add', '-u', user, ' '.join(flags), 'mailbox', self.inbox, 'uid', new[0])
+            self.run('flags', 'add', '-u', user, ' '.join(flags), 'mailbox', folder, 'uid', new[0])
+
+    # ---- sending later ----------------------------------------------------
+
+    def scheduled(self):
+        """Every mail that waits to be sent: guid -> (uid, time header, the names its mailbox is reached by)."""
+        found = {}
+        rows = self.rows('fetch', '-A', 'uid guid hdr.%s' % self.header, 'mailbox', self.send_folder, 'all')
+        for row in rows:
+            if len(row) < 3 or not UID.match(row[1]) or not GUID.match(row[2]):
+                continue
+            entry = found.setdefault(row[2], {'uid': row[1], 'time': (row[3] if len(row) > 3 else '').strip(), 'users': []})
+            entry['users'].append(row[0])
+        return found
+
+    def state(self, guid, value=None, forget=False):
+        """What the journal says of a mail: None, 'sending' or 'sent'. With a value it is written, and on disk before this returns."""
+        path = os.path.join(self.journal, hashlib.sha256(guid.encode()).hexdigest())
+        if forget:
+            if os.path.exists(path):
+                os.unlink(path)
+            return None
+        if value is None:
+            try:
+                with open(path) as file:
+                    return file.read().strip() or None
+            except FileNotFoundError:
+                return None
+        with open(path + '.new', 'w') as file:
+            file.write(value)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(path + '.new', path)
+        directory = os.open(self.journal, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        return value
+
+    def may_send(self, users, sender):
+        """Whether one of the names of the mailbox may send under the address, as the mail server judges a login."""
+        done = subprocess.run(self.sender_lookup + [sender, self.sender_map], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=self.timeout)
+        logins = [login.strip().lower() for login in done.stdout.decode('utf-8', 'replace').replace('\n', ',').split(',') if login.strip()]
+        return done.returncode == 0 and any(user.lower() in logins for user in users)
+
+    def refuse(self, user, uid, reason):
+        """Puts a mail that is not sent into the drafts and says so in the inbox."""
+        status, _ = self.run('move', '-u', user, self.drafts, 'mailbox', self.send_folder, 'uid', uid)
+        if status != 0:
+            return False
+        note = ('From: %s\nTo: %s\nSubject: A mail was not sent / Eine Mail wurde nicht verschickt\nDate: %s\n'
+                'MIME-Version: 1.0\nContent-Type: text/plain; charset=us-ascii\nAuto-Submitted: auto-generated\n\n'
+                'A mail that was to be sent at a time was not sent. It lies in your drafts.\n'
+                'Eine Mail, die zu einem Zeitpunkt verschickt werden sollte, wurde nicht verschickt. Sie liegt in Ihren Entwuerfen.\n\n%s\n'
+                % (self.notice_from, user, formatdate(localtime=True), NOTES[reason]))
+        self.run('save', '-u', user, '-m', self.inbox, data=note.encode('ascii', 'replace'))
+        return True
+
+    def send_due(self, now):
+        """Sends what is due. Returns (sent, put into the drafts, not yet)."""
+        sent = refused = failed = 0
+        for guid, mail in self.scheduled().items():
+            user, uid = mail['users'][0], mail['uid']
+            state = self.state(guid)
+            if state == 'sending':
+                # begun and never finished: nobody knows whether it went
+                if self.refuse(user, uid, 'unclear'):
+                    self.state(guid, forget=True)
+                    refused += 1
+                else:
+                    failed += 1
+                continue
+            if not TIME.match(mail['time']):
+                if state != 'sent' and self.waited(user, uid):
+                    refused += 1 if self.refuse(user, uid, 'time') else 0
+                continue
+            due = datetime.strptime(mail['time'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp()
+            if due > now and state != 'sent':
+                continue
+            if sent >= SENDS:
+                break
+            result = self.send(user, mail['users'], uid, guid, state, now - due)
+            sent += result == 'sent'
+            refused += result == 'refused'
+            failed += result == 'failed'
+        return sent, refused, failed
+
+    def waited(self, user, uid):
+        """Whether the mail has been in the folder for longer than the grace."""
+        rows = self.rows('fetch', '-u', user, 'uid', 'mailbox', self.send_folder, 'uid', uid, 'savedbefore', '%dsecs' % self.grace)
+        return bool(rows)
+
+    def send(self, user, users, uid, guid, state, late):
+        status, out = self.run('-f', 'flow', 'fetch', '-u', user, 'text', 'mailbox', self.send_folder, 'uid', uid)
+        if status != 0 or not out.startswith(b'text=') or not out.endswith(b'\n'):
+            return 'failed'
+        lines, rest = split(out[5:-1].replace(b'\r\n', b'\n'))
+        names = [name_of(line) for line in lines]
+        senders = [address for _, address in getaddresses(value_of(lines, 'from')) if address]
+        reason = None
+        if state != 'sent':
+            if late > self.overdue:
+                reason = 'late'
+            elif len(senders) != 1 or not ADDRESS.match(senders[0]) or not self.may_send(users, senders[0]):
+                reason = 'sender'
+            elif any(name.startswith('resent-') for name in names) or not any(value_of(lines, name) for name in ('to', 'cc', 'bcc')):
+                reason = 'recipients'
+        if reason:
+            return 'refused' if self.refuse(user, uid, reason) else 'failed'
+        kept = [line for line in lines if name_of(line) not in (self.header, 'date')]
+        message = b'\n'.join([b'Date: ' + formatdate(localtime=True).encode()] + kept) + b'\n' + rest
+        if state != 'sent':
+            self.state(guid, 'sending')
+            done = subprocess.run(self.sendmail + ['-t', '-i', '-f', senders[0]], input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=self.timeout)
+            if done.returncode != 0:
+                # not taken: nothing went, the next run tries again
+                self.state(guid, forget=True)
+                return 'failed'
+            self.state(guid, 'sent')
+        before = self.rows('mailbox', 'status', '-u', user, 'uidnext', self.sent)
+        status, _ = self.run('save', '-u', user, '-m', self.sent, data=message)
+        if status == 0 and before and len(before[0]) == 2 and UID.match(before[0][1]):
+            self.keep_flags(user, before[0][1], len(message), ['\\Seen'], folder=self.sent)
+        # sent it is, whether or not the copy could be kept (a full mailbox): the mail leaves the folder
+        self.run('expunge', '-u', user, 'mailbox', self.send_folder, 'uid', uid)
+        return 'sent'
+
+    def tidy(self, now):
+        """Forgets what the journal kept of mails sent a week ago."""
+        for name in os.listdir(self.journal):
+            path = os.path.join(self.journal, name)
+            if now - os.path.getmtime(path) > 7 * 86400:
+                os.unlink(path)
 
 
 def main():
@@ -131,7 +330,14 @@ def main():
     if back or failed:
         # numbers only: no address and nothing of a mail reaches the journal
         print('mail-due: %d back in the inbox, %d not yet' % (back, failed))
-    return 1 if failed else 0
+    unsent = 0
+    if mail.send_folder and mail.header and mail.sendmail and mail.sender_lookup and mail.sender_map and mail.journal:
+        os.makedirs(mail.journal, mode=0o700, exist_ok=True)
+        sent, refused, unsent = mail.send_due(now)
+        mail.tidy(now)
+        if sent or refused or unsent:
+            print('mail-due: %d sent, %d put into the drafts, %d not yet' % (sent, refused, unsent))
+    return 1 if failed or unsent else 0
 
 
 if __name__ == '__main__':

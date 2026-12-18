@@ -107,7 +107,16 @@ describe CloudModel::Services::Mail do
     end
 
     it 'tells the script where mail waits and where its time is kept' do
-      expect(subject.due_config).to eq(doveadm: ['/usr/bin/doveadm'], folder: 'Snoozed', entry: '/private/vendor/cloudmodel/due', grace: 300)
+      expect(subject.due_config).to include(doveadm: ['/usr/bin/doveadm'], folder: 'Snoozed', entry: '/private/vendor/cloudmodel/due', grace: 300)
+    end
+
+    it 'tells the script how mail is sent at a time: the folder and the header, who judges the sender, and a journal that outlives the guest' do
+      subject.domains = ['example.com']
+      expect(subject.due_config[:send]).to eq(
+        folder: 'Scheduled', header: 'X-Cloudmodel-Send-At', sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
+        sender_lookup: ['/usr/sbin/postmap', '-q'], sender_map: 'hash:/etc/postfix/sender_login', journal: '/var/vmail/.mail-due',
+        overdue: 86_400, notice_from: 'postmaster@example.com'
+      )
     end
   end
 

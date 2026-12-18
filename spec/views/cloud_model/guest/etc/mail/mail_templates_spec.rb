@@ -115,13 +115,14 @@ RSpec.describe 'mail guest templates', type: :view do
 
   describe 'mail that is put aside until a time' do
     it 'has no folder and no metadata unless the service is asked for it' do
-      expect(render_template('dovecot/dovecot_conf')).not_to match(/Snoozed|imap_metadata|mail_attribute/)
+      expect(render_template('dovecot/dovecot_conf')).not_to match(/Snoozed|Scheduled|imap_metadata|mail_attribute/)
     end
 
     it 'gets a folder to wait in, and the times are kept with it as metadata next to the mail' do
       model.deferred_mail = true
       conf = render_template('dovecot/dovecot_conf')
       expect(conf).to match(/^  mailbox Snoozed \{\n    auto = subscribe\n  \}/)
+      expect(conf).to match(/^  mailbox Scheduled \{\n    auto = subscribe\n  \}/)
       expect(conf).to match(/^mail_attribute \{\n  dict file \{\n    path = %\{home\}\/dovecot-attributes\n  \}\n\}\nprotocol imap \{\n  imap_metadata = yes\n\}/)
     end
 

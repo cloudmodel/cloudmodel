@@ -236,6 +236,15 @@ module CloudModel
       DUE_FOLDER = 'Snoozed'.freeze
       DUE_ENTRY = '/private/vendor/cloudmodel/due'.freeze
       DUE_GRACE = 300
+      # Mail that is sent at a time: the folder the finished mail waits in,
+      # the header that names its time (a UTC time as above; taken out
+      # before the mail goes), where the script keeps what it has handed
+      # over (on the mailbox volume: it has to outlive the guest), and
+      # after how many seconds past its time a mail is no longer sent.
+      SEND_FOLDER = 'Scheduled'.freeze
+      SEND_HEADER = 'X-Cloudmodel-Send-At'.freeze
+      SEND_JOURNAL = "#{VMAIL_DIR}/.mail-due".freeze
+      SEND_OVERDUE = 86_400
 
       SMTP_PORT = 25
       SUBMISSION_PORT = 587
@@ -360,7 +369,14 @@ module CloudModel
 
       # @return [Hash] the settings of the script that brings back mail that is due
       def due_config
-        { doveadm: ['/usr/bin/doveadm'], folder: DUE_FOLDER, entry: DUE_ENTRY, grace: DUE_GRACE }
+        {
+          doveadm: ['/usr/bin/doveadm'], folder: DUE_FOLDER, entry: DUE_ENTRY, grace: DUE_GRACE,
+          send: {
+            folder: SEND_FOLDER, header: SEND_HEADER, sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
+            sender_lookup: ['/usr/sbin/postmap', '-q'], sender_map: 'hash:/etc/postfix/sender_login',
+            journal: SEND_JOURNAL, overdue: SEND_OVERDUE, notice_from: postmaster_address
+          }
+        }
       end
 
       def directory_config

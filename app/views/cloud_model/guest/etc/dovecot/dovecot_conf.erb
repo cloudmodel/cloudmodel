@@ -152,6 +152,10 @@ namespace inbox {
   mailbox <%= CloudModel::Services::Mail::DUE_FOLDER %> {
     auto = subscribe
   }
+  # mail that is sent at a time waits here, finished
+  mailbox <%= CloudModel::Services::Mail::SEND_FOLDER %> {
+    auto = subscribe
+  }
 <% end -%>
   mailbox Junk {
     special_use = \Junk

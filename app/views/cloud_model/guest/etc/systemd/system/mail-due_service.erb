@@ -1,7 +1,8 @@
 # Written by CloudModel. Puts mail that was put aside until a time back
-# into the inbox once the time has come.
+# into the inbox once the time has come, and sends mail that was written
+# to go out at a time.
 [Unit]
-Description=Bring back mail that is due
+Description=Bring back and send mail that is due
 After=dovecot.service
 Requires=dovecot.service
 
