@@ -595,6 +595,11 @@ de:
         oidc_unique_uid: Kontonamen aus Claim und Anbieter bilden
         oidc_auto_provision: Konten beim ersten Login anlegen
         oidc_bearer: Zugriffstoken an API und WebDAV annehmen
+        smtp_host: SMTP-Host
+        smtp_port: SMTP-Port
+        smtp_user: SMTP-Benutzer
+        smtp_password: SMTP-Passwort
+        mail_from: Absenderadresse
       cloud_model/web_apps/roundcubemail_web_app:
         rcm_product_name: Produktname
         rcm_support_url: Support-URL

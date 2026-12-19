@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Nextcloud web app sends mail through a server of your choice**
+  (`smtp_host`, `smtp_port`, `smtp_user`, `smtp_password`, `mail_from`):
+  the provisioning sets Nextcloud's SMTP settings, so notifications and
+  invitations to events leave from an address of yours. TLS is started on
+  the connection, on port 465 it is spoken from the start. Without
+  `smtp_host` the mail settings of an installation stay as they are.
 - **Mail service** (`:mail`): Postfix and Dovecot from the distribution for
   the mailboxes of `domains` (virtual mailboxes below `/var/vmail`, meant to
   be a data volume). Postfix takes mail on port 25 and from logged-in

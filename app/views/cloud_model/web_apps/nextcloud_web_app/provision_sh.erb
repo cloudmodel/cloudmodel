@@ -118,6 +118,26 @@ fi
 <%- end -%>
 occ background:cron >/dev/null
 
+<%- if model.mailer_smtp? -%>
+<%- mail_local, mail_domain = model.mail_from.to_s.split('@', 2) -%>
+# Mail goes through <%== model.smtp_host %>
+set_system mail_smtpmode --value=smtp
+set_system mail_smtphost --value=<%== model.smtp_host.shellescape %>
+set_system mail_smtpport --value=<%== model.smtp_port.to_i %> --type=integer
+set_system mail_smtpsecure --value=<%== (model.smtp_port.to_i == 465 ? 'ssl' : '').shellescape %>
+set_system mail_from_address --value=<%== mail_local.to_s.shellescape %>
+set_system mail_domain --value=<%== mail_domain.to_s.shellescape %>
+<%- if model.smtp_user.present? -%>
+set_system mail_smtpauth --value=true --type=boolean
+set_system mail_smtpname --value=<%== model.smtp_user.shellescape %>
+set_system mail_smtppassword --value=<%== model.smtp_password.to_s.shellescape %>
+<%- else -%>
+set_system mail_smtpauth --value=false --type=boolean
+<%- end -%>
+<%- else -%>
+# No mail server named: what the installation has set stays.
+<%- end -%>
+
 # Apps
 <%- model.effective_apps.each do |id| -%>
 known=$(occ app:list --output=json)

@@ -53,6 +53,48 @@ describe CloudModel::WebApps::NextcloudWebApp do
     end
   end
 
+  describe 'mail' do
+    it 'sends through the server named, from an address' do
+      expect(subject).to have_field(:smtp_host).of_type(String)
+      expect(subject).to have_field(:smtp_port).of_type(Integer).with_default_value_of(587)
+      expect(described_class.new(name: 'Cloud').mailer_smtp?).to be false
+      expect(described_class.new(name: 'Cloud', smtp_host: 'mail.example.com', mail_from: 'cloud@example.com').mailer_smtp?).to be true
+    end
+
+    it 'wants an address to send from once a server is named' do
+      app = described_class.new(name: 'Cloud', smtp_host: 'mail.example.com')
+      expect(app).not_to be_valid
+      expect(app.errors[:mail_from]).to be_present
+      app.mail_from = 'not an address'
+      expect(app).not_to be_valid
+      app.mail_from = 'cloud@example.com'
+      expect(app).to be_valid
+    end
+
+    it 'takes a host name and a port, nothing a shell or a URL would read otherwise' do
+      app = described_class.new(name: 'Cloud', mail_from: 'cloud@example.com')
+      ['mail.example.com; id', 'smtp://mail.example.com', 'mail example'].each do |host|
+        app.smtp_host = host
+        expect(app).not_to be_valid, host
+      end
+      app.smtp_host = 'mail.example.com'
+      app.smtp_port = 70_000
+      expect(app).not_to be_valid
+    end
+
+    it 'wants the password of a login' do
+      app = described_class.new(name: 'Cloud', smtp_host: 'mail.example.com', mail_from: 'cloud@example.com', smtp_user: 'cloud@example.com')
+      expect(app).not_to be_valid
+      expect(app.errors[:smtp_password]).to be_present
+      app.smtp_password = 'secret'
+      expect(app).to be_valid
+    end
+
+    it 'takes its settings from a form' do
+      expect(subject.additional_allowed_params).to include(:smtp_host, :smtp_port, :smtp_user, :smtp_password, :mail_from)
+    end
+  end
+
   describe '#apps=' do
     it 'takes a list separated by commas or white space' do
       expect(described_class.new(apps: "calendar, contacts\nnotes calendar").apps).to eq %w[calendar contacts notes]

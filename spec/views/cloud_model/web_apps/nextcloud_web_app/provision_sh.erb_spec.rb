@@ -55,6 +55,45 @@ RSpec.describe 'cloud_model/web_apps/nextcloud_web_app/provision_sh', type: :vie
     expect(script).not_to include 'set_system apps_paths'
   end
 
+  context 'with a mail server' do
+    before do
+      model.assign_attributes smtp_host: 'mail.example.com', mail_from: 'cloud@example.com', smtp_user: 'cloud@example.com',
+                              smtp_password: "pa'ss word"
+    end
+
+    it 'is valid bash' do
+      out, status = Open3.capture2e('bash', '-n', stdin_data: script)
+      expect(status.success?).to be(true), out
+    end
+
+    it 'sends through it, logged in, from the address given' do
+      expect(script).to include 'set_system mail_smtpmode --value=smtp'
+      expect(script).to include 'set_system mail_smtphost --value=mail.example.com'
+      expect(script).to include 'set_system mail_smtpport --value=587 --type=integer'
+      expect(script).to include 'set_system mail_from_address --value=cloud'
+      expect(script).to include 'set_system mail_domain --value=example.com'
+      expect(script).to include 'set_system mail_smtpauth --value=true --type=boolean'
+      expect(script).to include 'set_system mail_smtpname --value=cloud@example.com'
+      expect(script).to include "set_system mail_smtppassword --value=pa\\'ss\\ word"
+    end
+
+    it 'starts TLS on the submission port and speaks TLS from the start on 465' do
+      expect(script).to include "set_system mail_smtpsecure --value=''"
+      model.smtp_port = 465
+      expect(script).to include 'set_system mail_smtpsecure --value=ssl'
+    end
+
+    it 'does not log in without a user' do
+      model.smtp_user = nil
+      expect(script).to include 'set_system mail_smtpauth --value=false --type=boolean'
+      expect(script).not_to include 'mail_smtppassword'
+    end
+  end
+
+  it 'leaves the mail settings of an installation alone when no server is named' do
+    expect(script).not_to include 'mail_smtp'
+  end
+
   it 'fails when Nextcloud does not answer in the end' do
     expect(script).to include 'Nextcloud does not answer after provisioning'
   end

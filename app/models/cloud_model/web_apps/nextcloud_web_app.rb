@@ -145,6 +145,29 @@ module CloudModel
       #     the administrator created at installation.
       field :oidc_local_login, type: Mongoid::Boolean, default: true
 
+      # @!attribute [rw] smtp_host
+      #   @return [String, nil] server Nextcloud hands its mail to
+      #     (notifications, invitations to events); blank leaves the mail
+      #     settings of the installation as they are
+      field :smtp_host, type: String, default: nil
+
+      # @!attribute [rw] smtp_port
+      #   @return [Integer] its port: TLS is started on the connection,
+      #     on 465 it is spoken from the start
+      field :smtp_port, type: Integer, default: 587
+
+      # @!attribute [rw] smtp_user
+      #   @return [String, nil] login at the server; blank sends without login
+      field :smtp_user, type: String, default: nil
+
+      # @!attribute [rw] smtp_password
+      #   @return [String, nil] its password; written to Nextcloud's configuration only
+      field :smtp_password, type: String, default: nil
+
+      # @!attribute [rw] mail_from
+      #   @return [String, nil] address the mail comes from
+      field :mail_from, type: String, default: nil
+
       # MySQL identifiers are interpolated unescaped into SQL, so restrict
       # them to a safe character set.
       validates :mysql_user, :mysql_database, format: { with: /\A[a-zA-Z0-9_]+\z/ }
@@ -153,6 +176,11 @@ module CloudModel
       validates :default_phone_region, format: { with: /\A[A-Z]{2}\z/ }, allow_blank: true
       validates :oidc_name, :oidc_uid_claim, format: { with: /\A[a-zA-Z0-9_.-]+\z/ }
       validates :oidc_auto_discovery_url, format: { with: %r{\Ahttps://\S+\z} }, allow_blank: true
+      validates :smtp_host, format: { with: /\A[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?\z/ }, allow_blank: true
+      validates :smtp_port, numericality: { only_integer: true, greater_than: 0, less_than: 65_536 }
+      validates :mail_from, format: { with: /\A[^@\s]+@[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?\z/ }, allow_blank: true
+      validates :mail_from, presence: true, if: -> { smtp_host.present? }
+      validates :smtp_password, presence: true, if: -> { smtp_host.present? && smtp_user.present? }
       validate :apps_must_be_app_ids
       validate :oidc_must_be_complete
 
@@ -183,8 +211,14 @@ module CloudModel
           :nextcloud_version, :mysql_host, :mysql_port, :mysql_user, :mysql_database, :admin_user,
           :default_phone_region, :apps, :oidc_name, :oidc_auto_discovery_url, :oidc_client_id,
           :oidc_client_secret, :oidc_scopes, :oidc_uid_claim, :oidc_unique_uid, :oidc_auto_provision,
-          :oidc_bearer, :oidc_local_login, { apps: [] }
+          :oidc_bearer, :oidc_local_login, :smtp_host, :smtp_port, :smtp_user, :smtp_password, :mail_from,
+          { apps: [] }
         ]
+      end
+
+      # @return [Boolean] whether Nextcloud sends its mail through {#smtp_host}
+      def mailer_smtp?
+        smtp_host.present?
       end
 
       # @return [String] the release fetched into the root image
