@@ -101,6 +101,26 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'folders that keep their mail for a time' do
+    it 'are not cleared unless asked for' do
+      expect(subject.folder_retention).to eq false
+      expect(subject.metadata?).to eq false
+    end
+
+    it 'need the small values kept with a folder, as mail that is put aside does' do
+      subject.folder_retention = true
+      expect(subject.metadata?).to eq true
+      expect(CloudModel::Services::Mail.new(deferred_mail: true).metadata?).to eq true
+    end
+
+    it 'tell the script where the days are kept, where old mail goes, where it is deleted and what is never cleared' do
+      expect(subject.retention_config).to eq(
+        doveadm: ['/usr/bin/doveadm'], entry: '/private/vendor/cloudmodel/retention', trash: 'Trash', final: %w[Trash Junk],
+        kept: %w[Drafts Snoozed Scheduled shared], separator: '/', max_days: 3650
+      )
+    end
+  end
+
   describe 'mail that is put aside until a time' do
     it 'is off unless asked for' do
       expect(subject.deferred_mail).to eq false
@@ -113,7 +133,7 @@ describe CloudModel::Services::Mail do
     it 'tells the script how mail is sent at a time: the folder and the header, who judges the sender, and a journal that outlives the guest' do
       subject.domains = ['example.com']
       expect(subject.due_config[:send]).to eq(
-        folder: 'Scheduled', header: 'X-Cloudmodel-Send-At', sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
+        folder: 'Scheduled', header: 'X-Cloudmodel-Send-At', notify_header: 'X-Cloudmodel-Notify', sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
         sender_lookup: ['/usr/sbin/postmap', '-q'], sender_map: 'hash:/etc/postfix/sender_login', journal: '/var/vmail/.mail-due',
         overdue: 86_400, notice_from: 'postmaster@example.com'
       )

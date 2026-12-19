@@ -35,6 +35,7 @@ module CloudModel
 
           render_to_guest "/cloud_model/guest/etc/dovecot/dovecot.conf", "/etc/dovecot/dovecot.conf", 0644, locals
           write_due if @model.deferred_mail
+          write_retention if @model.folder_retention
           write_notice if @model.notice?
           # the password hashes: for root and Dovecot's auth process only
           render_to_guest "/cloud_model/guest/etc/dovecot/users", "/etc/dovecot/users", 0640, locals
@@ -79,6 +80,10 @@ module CloudModel
           if @model.deferred_mail
             chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants && " \
               "ln -sf /etc/systemd/system/mail-due.timer /etc/systemd/system/timers.target.wants/", "Failed to enable the timer for mail that is due"
+          end
+          if @model.folder_retention
+            chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants && " \
+              "ln -sf /etc/systemd/system/mail-retention.timer /etc/systemd/system/timers.target.wants/", "Failed to enable the timer that clears folders of old mail"
           end
           if @model.directory?
             chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants /etc/systemd/system/multi-user.target.wants && " \
@@ -145,6 +150,17 @@ module CloudModel
           render_to_guest "/cloud_model/guest/usr/local/sbin/mail-due", mail::DUE_SCRIPT, 0755, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-due.service", "/etc/systemd/system/mail-due.service", 0644, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-due.timer", "/etc/systemd/system/mail-due.timer", 0644, locals
+        end
+
+        def write_retention
+          mail = CloudModel::Services::Mail
+          comment_sub_step "Config the clearing of folders of old mail"
+          locals = { guest: @guest, model: @model }
+          chroot! @guest.deploy_path, "command -v python3 >/dev/null || (export DEBIAN_FRONTEND=noninteractive; apt-get install -y python3)", "Failed to install python3 for the clearing of folders"
+          upload_to_guest JSON.pretty_generate(@model.retention_config) + "\n", mail::RETENTION_CONFIG, "0644"
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-retention", mail::RETENTION_SCRIPT, 0755, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-retention.service", "/etc/systemd/system/mail-retention.service", 0644, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-retention.timer", "/etc/systemd/system/mail-retention.timer", 0644, locals
         end
 
         def write_filter_config

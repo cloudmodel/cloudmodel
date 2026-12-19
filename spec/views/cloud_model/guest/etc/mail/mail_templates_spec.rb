@@ -227,6 +227,21 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'folders that keep their mail for a time' do
+    it 'have their days kept as metadata, without the folders of mail that is put aside' do
+      model.folder_retention = true
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to match(/^mail_attribute \{\n  dict file \{\n    path = %\{home\}\/dovecot-attributes\n  \}\n\}\nprotocol imap \{\n  imap_metadata = yes\n\}/)
+      expect(conf).not_to match(/Snoozed|Scheduled/)
+    end
+
+    it 'are cleared once a day by a script that needs Dovecot, also when the guest was down at that hour' do
+      expect(render_template('systemd/system/mail-retention_timer')).to include "OnCalendar=*-*-* 03:30:00\n", "Persistent=true\n"
+      service = render_template('systemd/system/mail-retention_service')
+      expect(service).to include "ExecStart=/usr/local/sbin/mail-retention /etc/mail/retention.json\n", "Requires=dovecot.service\n"
+    end
+  end
+
   describe 'searching mail by its text' do
     it 'is left to Dovecot reading every mail unless the service keeps an index' do
       expect(render_template('dovecot/dovecot_conf')).not_to match(/\bfts|^language/)

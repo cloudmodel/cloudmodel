@@ -66,6 +66,22 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should not install the clearing of folders unless folders keep their mail for a time' do
+      expect(subject).not_to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-retention', any_args)
+      subject.write_config
+    end
+
+    it 'should install the script that clears folders of old mail, with its settings, unit and timer' do
+      model.folder_retention = true
+      locals = { guest: guest, model: model }
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /command -v python3 .*apt-get install -y python3/, anything)
+      expect(subject).to receive(:upload_to_guest).with(%r{"entry": "/private/vendor/cloudmodel/retention"}, '/etc/mail/retention.json', '0644')
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-retention', '/usr/local/sbin/mail-retention', 0755, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-retention.service', '/etc/systemd/system/mail-retention.service', 0644, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-retention.timer', '/etc/systemd/system/mail-retention.timer', 0644, locals)
+      subject.write_config
+    end
+
     it 'should render the Postfix configuration and compile its tables' do
       locals = { guest: guest, model: model }
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
@@ -256,6 +272,15 @@ describe CloudModel::Workers::Services::MailWorker do
       expect(subject).to receive(:upload_to_guest).with("#{model.notice_token}\n", '/etc/dovecot/mail-notice.token', '0640')
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'chown root:vmail /etc/dovecot/mail-notice.token && chmod 640 /etc/dovecot/mail-notice.token', anything)
       subject.write_config
+    end
+  end
+
+  describe 'auto_start with folders that keep their mail for a time' do
+    it 'should enable the timer that clears them' do
+      model.folder_retention = true
+      allow(host).to receive(:exec)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{ln -sf /etc/systemd/system/mail-retention.timer /etc/systemd/system/timers.target.wants/}, anything)
+      subject.auto_start
     end
   end
 

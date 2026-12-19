@@ -242,10 +242,11 @@ fts flatcurve {
   substring_search = no
 }
 <% end -%>
-<% if model.deferred_mail -%>
+<% if model.metadata? -%>
 
 # Small values kept with a folder beside its mail (METADATA): the time a
-# mail that was put aside is due at. They lie next to the mail.
+# mail that was put aside is due at, the days a folder keeps its mail.
+# They lie next to the mail.
 mail_attribute {
   dict file {
     path = %{home}/dovecot-attributes

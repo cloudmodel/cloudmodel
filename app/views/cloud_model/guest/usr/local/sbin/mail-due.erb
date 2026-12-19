@@ -20,7 +20,12 @@ Mail to send later lies in a second folder as a whole, finished mail that
 names its time in a header. When the time has come the mail is handed to
 the mail server like any mail of that login: its sender has to be one the
 login may send under, the time header is taken out, the date is set, and
-a copy goes into the sent folder. No mail is sent twice: a journal keeps,
+a copy goes into the sent folder. A mail that names a Sender beside its
+From (written on behalf of somebody) goes out under the Sender, and that
+is the address the login has to own: what stands in From is checked no
+more than it is for a mail a client hands in. A second header may ask for
+notices of delivery (success, failure, delay); it is taken out as well
+and passed on as the request it stands for. No mail is sent twice: a journal keeps,
 per mail, that it is being handed over and that it was. A mail whose
 handing over was begun and never finished is not tried again - nobody
 knows whether it went - but put into the drafts, with a note in the
@@ -47,6 +52,8 @@ DROPPED = {'\\Seen', '\\Recent', '\\Deleted'}
 FLAG = re.compile(r'^\\?[A-Za-z0-9$_.-]+$')
 ADDRESS = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9._+-]*[A-Za-z0-9_+-])?@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$')
 GUID = re.compile(r'^[A-Za-z0-9._,=:+-]{8,200}$')
+# what a mail may ask to be told of its delivery
+NOTICES = ('success', 'failure', 'delay')
 # as many mails are sent in one run
 SENDS = 200
 # what the note in the inbox says, by the reason a mail was not sent
@@ -95,6 +102,7 @@ class Mail:
         send = config.get('send') or {}
         self.send_folder = send.get('folder')
         self.header = (send.get('header') or '').lower()
+        self.notify_header = (send.get('notify_header') or '').lower()
         self.sent = send.get('sent', 'Sent')
         self.drafts = send.get('drafts', 'Drafts')
         self.sendmail = list(send.get('sendmail') or [])
@@ -268,6 +276,11 @@ class Mail:
         lines, rest = split(out[5:-1].replace(b'\r\n', b'\n'))
         names = [name_of(line) for line in lines]
         senders = [address for _, address in getaddresses(value_of(lines, 'from')) if address]
+        if 'sender' in names:
+            # written on behalf of who stands in From: the mail goes out under its Sender
+            senders = [address for _, address in getaddresses(value_of(lines, 'sender'))] if len(senders) == 1 else []
+        asked = {word.strip().lower() for value in value_of(lines, self.notify_header) for word in value.split(',')} if self.notify_header else set()
+        notify = ['-N', ','.join(word for word in NOTICES if word in asked)] if asked & set(NOTICES) else []
         reason = None
         if state != 'sent':
             if late > self.overdue:
@@ -278,11 +291,11 @@ class Mail:
                 reason = 'recipients'
         if reason:
             return 'refused' if self.refuse(user, uid, reason) else 'failed'
-        kept = [line for line in lines if name_of(line) not in (self.header, 'date')]
+        kept = [line for line in lines if name_of(line) not in (self.header, self.notify_header, 'date')]
         message = b'\n'.join([b'Date: ' + formatdate(localtime=True).encode()] + kept) + b'\n' + rest
         if state != 'sent':
             self.state(guid, 'sending')
-            done = subprocess.run(self.sendmail + ['-t', '-i', '-f', senders[0]], input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            done = subprocess.run(self.sendmail + notify + ['-t', '-i', '-f', senders[0]], input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=self.timeout)
             if done.returncode != 0:
                 # not taken: nothing went, the next run tries again

@@ -133,6 +133,11 @@ module CloudModel
       #     a folder of its mailbox and comes back into the inbox when due
       field :deferred_mail, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] folder_retention
+      #   @return [Boolean] let the owner of a mailbox say how long a folder
+      #     keeps its mail: older mail is cleared out once a day
+      field :folder_retention, type: Mongoid::Boolean, default: false
+
       # @!attribute [rw] mailbox_quota
       #   @return [Integer, nil] how much mail a mailbox may hold, in bytes;
       #     nil counts nothing. Takes a string with a unit ("10G"). A
@@ -264,8 +269,25 @@ module CloudModel
       # after how many seconds past its time a mail is no longer sent.
       SEND_FOLDER = 'Scheduled'.freeze
       SEND_HEADER = 'X-Cloudmodel-Send-At'.freeze
+      # The header of such a mail that asks for notices of its delivery
+      # ("success, failure, delay"; taken out before the mail goes).
+      SEND_NOTIFY_HEADER = 'X-Cloudmodel-Notify'.freeze
       SEND_JOURNAL = "#{VMAIL_DIR}/.mail-due".freeze
       SEND_OVERDUE = 86_400
+
+      # How long a folder keeps its mail: the entry of the metadata of the
+      # inbox that names the days of a folder (the UTF-8 bytes of the
+      # folder's name as hex digits are appended), the most days it may
+      # name, the folders whose old mail is deleted instead of put into
+      # the trash, and the folders that are never cleared (what is still on
+      # its way, and the mailboxes of others a member opens: their mail is
+      # not the member's to clear, and would land in the member's trash).
+      RETENTION_SCRIPT = '/usr/local/sbin/mail-retention'.freeze
+      RETENTION_CONFIG = '/etc/mail/retention.json'.freeze
+      RETENTION_ENTRY = '/private/vendor/cloudmodel/retention'.freeze
+      RETENTION_MAX_DAYS = 3650
+      RETENTION_FINAL_FOLDERS = %w[Trash Junk].freeze
+      RETENTION_KEPT_FOLDERS = (%w[Drafts] + [DUE_FOLDER, SEND_FOLDER, SHARED_PREFIX.chomp('/')]).freeze
 
       # Senders a user allows: the name of the script among a user's own
       # (kept over ManageSieve, {#user_rules}) that Dovecot runs before the
@@ -434,11 +456,25 @@ module CloudModel
         {
           doveadm: ['/usr/bin/doveadm'], folder: DUE_FOLDER, entry: DUE_ENTRY, grace: DUE_GRACE,
           send: {
-            folder: SEND_FOLDER, header: SEND_HEADER, sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
+            folder: SEND_FOLDER, header: SEND_HEADER, notify_header: SEND_NOTIFY_HEADER, sent: 'Sent', drafts: 'Drafts', sendmail: ['/usr/sbin/sendmail'],
             sender_lookup: ['/usr/sbin/postmap', '-q'], sender_map: 'hash:/etc/postfix/sender_login',
             journal: SEND_JOURNAL, overdue: SEND_OVERDUE, notice_from: postmaster_address
           }
         }
+      end
+
+      # @return [Hash] the settings of the script that clears folders of old mail
+      def retention_config
+        {
+          doveadm: ['/usr/bin/doveadm'], entry: RETENTION_ENTRY, trash: 'Trash', final: RETENTION_FINAL_FOLDERS,
+          kept: RETENTION_KEPT_FOLDERS, separator: '/', max_days: RETENTION_MAX_DAYS
+        }
+      end
+
+      # @return [Boolean] whether small values are kept with the folders of a
+      #   mailbox (METADATA): the times of mail put aside, the days of a folder
+      def metadata?
+        deferred_mail || folder_retention
       end
 
       def directory_config

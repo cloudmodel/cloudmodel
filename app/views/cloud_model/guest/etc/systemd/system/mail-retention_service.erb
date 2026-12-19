@@ -1,0 +1,12 @@
+# Written by CloudModel. Clears folders of mail that has been in them
+# longer than their owner wants to keep it.
+[Unit]
+Description=Clear folders of mail that is kept no longer
+After=dovecot.service
+Requires=dovecot.service
+
+[Service]
+Type=oneshot
+ExecStart=<%= CloudModel::Services::Mail::RETENTION_SCRIPT %> <%= CloudModel::Services::Mail::RETENTION_CONFIG %>
+TimeoutStartSec=6h
+Nice=10

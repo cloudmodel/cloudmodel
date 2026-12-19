@@ -288,7 +288,7 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-due', type: :view do
     let(:settings) do
       { folder: 'Scheduled', header: 'X-Cloudmodel-Send-At', sent: 'Sent', drafts: 'Drafts', sendmail: [python, "#{dir}/sendmail.py", dir],
         sender_lookup: [python, "#{dir}/postmap.py", dir, "-q"], sender_map: 'hash:/senders', journal: "#{dir}/journal", overdue: 86_400,
-        notice_from: 'postmaster@example.com' }
+        notice_from: 'postmaster@example.com', notify_header: 'X-Cloudmodel-Notify' }
     end
     let(:sending) { settings }
     let(:senders) { { 'ada@example.com' => 'ada@example.com, ada-login', 'team@example.com' => 'bob@example.com' } }
@@ -382,6 +382,41 @@ RSpec.describe 'cloud_model/guest/usr/local/sbin/mail-due', type: :view do
         expect(note).not_to include("quarterly", 'bob@', 'team@', 'eve@')
         expect(journal).to be_nil
       end
+    end
+
+    it 'sends a mail written on behalf of somebody under its Sender, which is the address the login has to own' do
+      text = letter(past, from: 'Grace <grace@example.com>', more: "Sender: Ada <ada@example.com>\nTo: bob@example.org\n")
+      _, _, state = send_due('ada@example.com' => waiting(mail(7, text: text)))
+      expect(taken.map { |one| one['args'] }).to eq [%w[-t -i -f ada@example.com]]
+      expect(taken.first['text']).to include("From: Grace <grace@example.com>\nSender: Ada <ada@example.com>\n")
+      expect(folder(state, 'Sent').size).to eq 1
+    end
+
+    { 'a Sender the login may not send under' => "Sender: team@example.com\n",
+      'two Senders' => "Sender: ada@example.com, ada@example.com\n",
+      'a Sender that is no address' => "Sender: nobody\n",
+      'an empty Sender' => "Sender:\n",
+      'a Sender beside two addresses in From' => ['Sender: ada@example.com', 'ada@example.com, grace@example.com'] }.each do |what, (sender, from)|
+      it "sends no mail that names #{what}" do
+        text = letter(past, from: from || 'grace@example.com', more: "#{sender.chomp}\nTo: bob@example.org\n")
+        out, _, state = send_due('ada@example.com' => waiting(mail(7, text: text)))
+        expect([out, taken]).to eq ["mail-due: 0 sent, 1 put into the drafts, 0 not yet\n", []]
+        expect(folder(state, 'Drafts').size).to eq 1
+      end
+    end
+
+    it 'asks for the notices of delivery a mail names in its header, and takes the header out' do
+      text = letter(past, more: "To: bob@example.org\nx-cloudmodel-notify: Success,\n failure\n")
+      _, _, state = send_due('ada@example.com' => waiting(mail(7, text: text)))
+      expect(taken.map { |one| one['args'] }).to eq [%w[-N success,failure -t -i -f ada@example.com]]
+      expect(taken.first['text']).not_to match(/notify/i)
+      expect(folder(state, 'Sent').first['text']).not_to match(/notify/i)
+    end
+
+    it 'asks for no notice a mail does not name, and for none it makes up' do
+      send_due('ada@example.com' => waiting(mail(7, text: letter(past, more: "To: bob@example.org\nX-Cloudmodel-Notify: never, -oQ/tmp, delay;success\n"))))
+      expect(taken.map { |one| one['args'] }).to eq [%w[-t -i -f ada@example.com]]
+      expect(taken.first['text']).not_to match(/notify/i)
     end
 
     it 'sends no mail that was sent on from elsewhere, and none without a recipient' do

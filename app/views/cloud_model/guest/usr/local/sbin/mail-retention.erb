@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Clears folders of mail that has been in them longer than their owner
+wants to keep it.
+
+How long a folder keeps its mail is an entry of the metadata of the inbox
+of its mailbox: the name of the folder (its UTF-8 bytes as hex digits)
+appended to a fixed prefix, the value a number of days. This script, run
+by a timer once a day, looks through all mailboxes. Mail that has been in
+such a folder for longer goes into the trash; from the trash and the junk
+folder, and from folders below them, it is deleted for good. A mail that
+is flagged stays, and so does everything in the folders that hold mail
+which is still on its way (drafts, mail put aside, mail to send later).
+What counts is the time a mail has been in the folder, not its date: a
+mail that was just filed is not gone the next morning.
+
+Everything is done through doveadm, never in the files of a mailbox. An
+entry nobody can read is taken out, and so is the entry of a folder that
+is no longer there. The script prints numbers only.
+
+Written by CloudModel; settings in the JSON file given as first argument.
+"""
+import json
+import re
+import subprocess
+import sys
+
+KEY = re.compile(r'^(?:[0-9a-f]{2}){1,250}$')
+DAYS = re.compile(r'^[1-9][0-9]{0,4}$')
+# how doveadm ends when what it was asked for is not there
+GONE = 68
+
+
+class Retention:
+    def __init__(self, config):
+        self.doveadm = list(config['doveadm'])
+        self.inbox = config.get('inbox', 'INBOX')
+        self.prefix = config['entry'].rstrip('/')
+        self.trash = config.get('trash', 'Trash')
+        self.final = list(config.get('final') or [self.trash])
+        self.kept = list(config.get('kept') or [])
+        self.separator = config.get('separator', '/')
+        self.most = int(config.get('max_days', 3650))
+        self.timeout = int(config.get('timeout', 600))
+
+    def run(self, *args, tab=False):
+        command = self.doveadm + (['-f', 'tab'] if tab else []) + list(args)
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=self.timeout)
+        return done.returncode, done.stdout.decode('utf-8', 'replace')
+
+    def rows(self, *args):
+        """The lines of a table doveadm printed, without its head."""
+        _, out = self.run(*args, tab=True)
+        return [line.split('\t') for line in out.split('\n')[1:] if line]
+
+    def entries(self):
+        """(user, key) of every folder that names a time, over all mailboxes."""
+        return [(row[0], row[1].lstrip('/')) for row in self.rows('mailbox', 'metadata', 'list', '-A', '-s', self.inbox, self.prefix) if len(row) == 2]
+
+    def folder_of(self, key):
+        """The folder an entry stands for; None for what is no name of a folder."""
+        if not KEY.match(key):
+            return None
+        try:
+            name = bytes.fromhex(key).decode('utf-8')
+        except ValueError:
+            return None
+        # nothing doveadm would read as a pattern or as an option, no control character
+        if name.startswith('-') or any(sign in name for sign in '*%') or any(ord(sign) < 32 or ord(sign) == 127 for sign in name):
+            return None
+        return name
+
+    def days_of(self, user, key):
+        rows = self.rows('mailbox', 'metadata', 'get', '-u', user, self.inbox, '%s/%s' % (self.prefix, key))
+        value = rows[0][0].strip() if rows and rows[0] else ''
+        return int(value) if DAYS.match(value) and int(value) <= self.most else None
+
+    def within(self, folder, names):
+        return any(folder == name or folder.startswith(name + self.separator) for name in names)
+
+    def there(self, user, folder):
+        """Whether the mailbox has the folder; None when doveadm could not tell."""
+        status, _ = self.run('mailbox', 'status', '-u', user, 'messages', folder, tab=True)
+        return True if status == 0 else False if status == GONE else None
+
+    def forget(self, user, key):
+        self.run('mailbox', 'metadata', 'unset', '-u', user, self.inbox, '%s/%s' % (self.prefix, key))
+
+    def clear(self, user, folder, days):
+        old = ['mailbox', folder, 'savedbefore', '%dd' % days, 'unflagged']
+        if self.within(folder, self.final):
+            status, _ = self.run('expunge', '-u', user, *old)
+        else:
+            status, _ = self.run('move', '-u', user, self.trash, *old)
+        return status == 0
+
+
+def main():
+    with open(sys.argv[1]) as file:
+        retention = Retention(json.load(file))
+    cleared = forgotten = failed = 0
+    for user, key in retention.entries():
+        folder = retention.folder_of(key)
+        days = retention.days_of(user, key) if folder else None
+        there = retention.there(user, folder) if folder and days else False
+        if there is False:
+            retention.forget(user, key)
+            forgotten += 1
+        elif there is None:
+            failed += 1
+        elif retention.within(folder, retention.kept):
+            continue
+        elif retention.clear(user, folder, days):
+            cleared += 1
+        else:
+            failed += 1
+    if cleared or forgotten or failed:
+        # numbers only: no address and no name of a folder reaches the journal
+        print('mail-retention: %d folders cleared, %d entries taken out, %d not done' % (cleared, forgotten, failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

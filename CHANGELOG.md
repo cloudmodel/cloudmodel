@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Mail service clears folders of old mail** (`folder_retention`): the
+  owner of a mailbox says per folder for how many days it keeps its mail
+  (an entry of the metadata of the inbox, see `Mail::RETENTION_ENTRY`); a
+  script looks once a day and puts mail that has been in the folder for
+  longer into the trash, or deletes it where the folder is the trash, the
+  junk folder or below them. Flagged mail stays, and so do drafts and mail
+  that waits for its time.
+- **Mail sent at a time may ask for notices of delivery and be written on
+  behalf of somebody**: the header `Mail::SEND_NOTIFY_HEADER` ("success,
+  failure, delay") is passed on as the request it stands for; a mail with
+  a `Sender` goes out under that address, which is the one the login has
+  to own.
 - **Nextcloud web app sends mail through a server of your choice**
   (`smtp_host`, `smtp_port`, `smtp_user`, `smtp_password`, `mail_from`):
   the provisioning sets Nextcloud's SMTP settings, so notifications and
