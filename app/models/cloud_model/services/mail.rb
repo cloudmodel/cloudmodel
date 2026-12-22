@@ -67,9 +67,10 @@ module CloudModel
     # on them, and {#verify_tls} checks the servers mail is delivered to
     # where their domain asks for it (DANE, MTA-STS).
     #
-    # Two things the web server of the guest (an {Nginx} service beside this
-    # one) answers for the mail service, under names of the domains it has
-    # to have a certificate for ({#web_hostnames}): with {#tls_policy} the
+    # Two things a web server answers for the mail service (an {Nginx}
+    # service beside this one, or that of another guest which names this
+    # guest, see {#web_guest}), under names of the domains it has to have a
+    # certificate for ({#web_hostnames}): with {#tls_policy} the
     # policy that tells other servers to deliver over TLS and to this server
     # only (MTA-STS), and with {#client_setup} the settings mail programs
     # ask for by the mail address (Thunderbird's autoconfig, Outlook's
@@ -622,8 +623,30 @@ module CloudModel
         tls_policy? || client_setup
       end
 
-      # @return [Array<String>] the names the web server of the guest has
-      #   to answer for, with a certificate that names them
+      # The guest whose web server answers for the mail service: another
+      # guest with an {Nginx} service that names this one
+      # ({Nginx#mail_answers_guest}), else this guest where it has a web
+      # server itself. Another guest wins: that is what it was set up for.
+      # @return [CloudModel::Guest, nil]
+      def web_guest
+        return unless guest
+
+        other = guest.id && CloudModel::Guest.where(:id.ne => guest.id, 'services.mail_answers_guest_id' => guest.id).first
+        other || (guest if own_web_server?)
+      end
+
+      # @return [Boolean] whether the web server of this very guest answers
+      def web_answers_here?
+        web_answers? && own_web_server? && web_guest == guest
+      end
+
+      # @return [Boolean] whether this guest has a web server itself
+      def own_web_server?
+        !!guest&.services&.any? { |service| service.is_a?(CloudModel::Services::Nginx) }
+      end
+
+      # @return [Array<String>] the names the web server has to answer
+      #   for, with a certificate that names them
       def web_hostnames
         names = []
         names += domains.map { |domain| "mta-sts.#{domain}" } if tls_policy?
@@ -910,21 +933,27 @@ module CloudModel
         end
       end
 
-      # The records of a domain for what the web server of the guest
+      # The records of a domain for what the web server ({#web_guest})
       # answers: the TLS policy and where it is fetched, and where mail
       # programs ask for the settings (RFC 6186 and the names Thunderbird
-      # and Outlook try).
+      # and Outlook try). A name the web server's guest carries itself
+      # (its name or one of its further names, which is how a certificate
+      # of its own comes to hold it) already has its address records and
+      # gets no CNAME beside them.
       # @return [Array<Hash>]
       def web_records domain
-        web_host = "#{guest&.external_hostname.presence || effective_hostname}."
+        server = web_guest
+        web_host = "#{server&.external_hostname.presence || effective_hostname}."
+        carried = [server&.external_hostname, *server&.external_alt_names].compact.map { |name| name.to_s.downcase }
+        lead = ->(name) { carried.include?(name.downcase) ? [] : [{ name: name, type: 'CNAME', value: web_host }] }
         records = []
         if tls_policy?
           records << { name: "_mta-sts.#{domain}", type: 'TXT', value: "v=STSv1; id=#{tls_policy_id}" }
-          records << { name: "mta-sts.#{domain}", type: 'CNAME', value: web_host }
+          records.concat lead.call("mta-sts.#{domain}")
         end
         if client_setup
-          records << { name: "autoconfig.#{domain}", type: 'CNAME', value: web_host }
-          records << { name: "autodiscover.#{domain}", type: 'CNAME', value: web_host }
+          records.concat lead.call("autoconfig.#{domain}")
+          records.concat lead.call("autodiscover.#{domain}")
           records << { name: "_autodiscover._tcp.#{domain}", type: 'SRV', value: "0 0 443 #{web_host}" }
           records << { name: "_imaps._tcp.#{domain}", type: 'SRV', value: "0 1 #{IMAPS_PORT} #{effective_hostname}." }
           records << { name: "_submissions._tcp.#{domain}", type: 'SRV', value: "0 1 #{SUBMISSIONS_PORT} #{effective_hostname}." }
@@ -1007,10 +1036,10 @@ module CloudModel
 
       def web_answers_need_a_web_server
         return unless web_answers? && guest
-        return if guest.services.any? { |service| service.is_a?(CloudModel::Services::Nginx) }
+        return if web_guest
 
-        errors.add :tls_policy, 'needs a web server on the guest' if tls_policy?
-        errors.add :client_setup, 'needs a web server on the guest' if client_setup
+        errors.add :tls_policy, 'needs a web server: on the guest, or on another guest that answers for this one' if tls_policy?
+        errors.add :client_setup, 'needs a web server: on the guest, or on another guest that answers for this one' if client_setup
       end
 
       def report_addresses_must_be_free

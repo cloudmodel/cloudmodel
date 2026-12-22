@@ -270,6 +270,42 @@ describe CloudModel::Services::Nginx do
   it { expect(subject).to have_field(:deploy_redis_port).of_type(Integer).with_default_value_of(6379) }
   it { expect(subject).to belong_to(:deploy_redis_sentinel_set).with_optional.of_type(CloudModel::RedisSentinelSet) }
 
+  describe 'mail answers' do
+    let(:mail_guest) { Factory(:guest) }
+    let(:web_guest) { Factory(:guest) }
+    subject { web_guest.services.build({ name: 'web', ssl_supported: false }, CloudModel::Services::Nginx) }
+
+    before { allow(subject).to receive(:guest).and_return web_guest }
+
+    it { expect(subject).to belong_to(:mail_answers_guest).of_type CloudModel::Guest }
+
+    it 'should answer for nobody by default' do
+      expect(subject.mail_answers_service).to be_nil
+      subject.valid?
+      expect(subject.errors[:mail_answers_guest]).to be_empty
+    end
+
+    it 'should not take a guest without a mail service, nor its own' do
+      subject.mail_answers_guest = mail_guest
+      subject.valid?
+      expect(subject.errors[:mail_answers_guest]).to eq ['has no mail service']
+      subject.mail_answers_guest = web_guest
+      subject.valid?
+      expect(subject.errors[:mail_answers_guest]).to eq ['is this guest: its own mail service is answered for anyway']
+      expect(subject.mail_answers_service).to be_nil
+    end
+
+    it 'should answer for the mail service of the guest once that wants answers' do
+      mail = mail_guest.services.build({ domains: %w[example.com], hostname: 'mail.example.com' }, CloudModel::Services::Mail)
+      subject.mail_answers_guest = mail_guest
+      subject.valid?
+      expect(subject.errors[:mail_answers_guest]).to be_empty
+      expect(subject.mail_answers_service).to be_nil
+      mail.client_setup = true
+      expect(subject.mail_answers_service).to eq mail
+    end
+  end
+
   describe 'kind' do
     it 'should return :http' do
       expect(subject.kind).to eq :http

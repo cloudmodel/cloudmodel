@@ -131,8 +131,16 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should leave the answers to the web server of another guest where that one answers' do
+      model.client_setup = true
+      allow(model).to receive(:web_answers_here?).and_return false
+      expect(subject).not_to receive(:render_to_guest).with(%r{nginx}, any_args)
+      subject.write_config
+    end
+
     it 'should write what the web server answers for the mail service' do
       model.client_setup = true
+      allow(model).to receive(:web_answers_here?).and_return true
       expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/nginx/server.d/mail.conf', '/etc/nginx/server.d/mail.conf', 0644, { guest: guest, model: model })
       subject.write_config
     end

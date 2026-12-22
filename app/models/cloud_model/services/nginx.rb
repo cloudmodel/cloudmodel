@@ -229,9 +229,26 @@ module CloudModel
       field :deploy_redis_port, type: Integer, default: 6379
       belongs_to :deploy_redis_sentinel_set, class_name: '::CloudModel::RedisSentinelSet', optional: true
 
+      # Another guest whose mail service this web server answers for: the
+      # TLS policy other mail servers fetch and the settings mail programs
+      # ask for (see {Mail#web_answers?}). The names they are asked under
+      # ({Mail#web_hostnames}) have to be names of this guest, with a
+      # certificate that holds them. Empty: a mail service on the same
+      # guest is answered for, as ever.
+      belongs_to :mail_answers_guest, class_name: '::CloudModel::Guest', optional: true
+      validate :mail_answers_guest_has_mail
 
       def kind
         :http
+      end
+
+      # @return [CloudModel::Services::Mail, nil] the mail service of
+      #   another guest this web server answers for, once it wants answers
+      def mail_answers_service
+        return unless mail_answers_guest_id && mail_answers_guest_id != guest&.id
+
+        service = mail_answers_guest&.services&.detect { |item| item.is_a?(CloudModel::Services::Mail) }
+        service if service&.web_answers?
       end
 
       # Nginx is the primary public-facing web server / reverse proxy.
@@ -664,6 +681,16 @@ module CloudModel
           puts "  - Updating nginx '#{name}' cert #{ssl_cert.name} on guest #{guest.name}" if options[:debug]
           guest.host.exec!("echo '#{ssl_cert.crt}' | #{guest.host.lxc_bin} file push - #{guest.current_lxd_container.name}/etc/nginx/ssl/#{guest.external_hostname}.crt", "Failed to copy crt")
           guest.host.exec!("#{guest.host.lxc_bin} exec #{guest.current_lxd_container.name} -- systemctl reload nginx", "Failed to reload nginx")
+        end
+      end
+
+      def mail_answers_guest_has_mail
+        return if mail_answers_guest_id.blank?
+
+        if mail_answers_guest_id == guest&.id
+          errors.add :mail_answers_guest, 'is this guest: its own mail service is answered for anyway'
+        elsif mail_answers_guest.nil? || mail_answers_guest.services.none? { |item| item.is_a?(CloudModel::Services::Mail) }
+          errors.add :mail_answers_guest, 'has no mail service'
         end
       end
 

@@ -692,6 +692,41 @@ describe CloudModel::Workers::Services::NginxWorker do
     end
   end
 
+  describe 'answers for the mail service of another guest' do
+    let(:mail_guest) { CloudModel::Guest.new name: 'mail06' }
+    let(:mail) { CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com], tls_policy: 'testing' }
+    let(:ma_model) { CloudModel::Services::Nginx.new guest: guest }
+    let(:ma_worker) { described_class.new lxc, ma_model }
+
+    before do
+      allow(mail).to receive(:guest).and_return mail_guest
+      allow(ma_worker).to receive(:render) { |template, locals| "rendered #{template} for #{locals[:model].class.name.demodulize}" }
+    end
+
+    it 'has no such file in the live sync plan by default' do
+      expect(ma_worker.config_sync_plan(certbot_cert_available: false).map { |f| f[:path] }).not_to include '/etc/nginx/server.d/mail.conf'
+    end
+
+    it 'puts the answers into the live sync plan, rendered for the mail service' do
+      allow(ma_model).to receive(:mail_answers_service).and_return mail
+      file = ma_worker.config_sync_plan(certbot_cert_available: false).detect { |f| f[:path] == '/etc/nginx/server.d/mail.conf' }
+
+      expect(file[:content]).to eq "rendered /cloud_model/guest/etc/nginx/server.d/mail.conf for Mail\n"
+      others = ma_worker.config_sync_plan(certbot_cert_available: false).reject { |f| f[:path] == '/etc/nginx/server.d/mail.conf' }
+      expect(others.map { |f| f[:content] }).to all end_with("for Nginx\n")
+    end
+
+    it 'writes the answers on deploy' do
+      allow(guest).to receive(:deploy_path).and_return '/path/to/install'
+      allow(ma_worker).to receive(:render_to_guest)
+      %i[render_to_remote chroot chroot! mkdir_p comment_sub_step].each { |name| allow(ma_worker).to receive(name) }
+      allow(lxc).to receive(:mounted?).and_return false
+      allow(ma_model).to receive(:mail_answers_service).and_return mail
+      expect(ma_worker).to receive(:render_to_remote).with('/cloud_model/guest/etc/nginx/server.d/mail.conf', '/path/to/install/etc/nginx/server.d/mail.conf', 0644, guest: mail_guest, model: mail)
+      ma_worker.write_config
+    end
+  end
+
   describe 'basic auth user file' do
     let(:ba_model) { CloudModel::Services::Nginx.new guest: guest, basic_auth_supported: true }
     let(:ba_worker) { described_class.new lxc, ba_model }

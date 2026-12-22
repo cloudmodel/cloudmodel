@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The web answers of a mail service can come from another guest**: an Nginx
+  service may name a guest whose mail service it answers for
+  (`mail_answers_guest`): the TLS policy and the settings mail programs ask
+  for are then written by the deploy and the live sync of that web server,
+  and the mail service leads its names there. For names that need a
+  certificate of their own while the mail guest's web server keeps the one
+  it has. A name the web server's guest carries itself gets no CNAME beside
+  its address records any more (the two cannot stand together).
+
 - **The monitoring of a mail service looks at where the mail lies**: critical
   when the mailboxes are not on a volume of their own (`mail_volume`: the
   next deploy of the guest would start without them), a warning when that

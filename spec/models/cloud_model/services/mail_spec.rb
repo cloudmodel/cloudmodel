@@ -931,6 +931,65 @@ describe CloudModel::Services::Mail do
       expect(subject.dns_records).to include(name: 'mta-sts.example.com', type: 'CNAME', value: 'mail.example.com.')
     end
 
+    context 'with the web server of another guest' do
+      let(:web_guest) { CloudModel::Guest.new name: 'web06', external_alt_names: %w[mta-sts.example.com Autoconfig.example.com] }
+
+      before do
+        allow(web_guest).to receive(:external_hostname).and_return 'answers.example.net'
+        allow(subject).to receive(:web_guest).and_return web_guest
+      end
+
+      it 'should lead the names there' do
+        subject.tls_policy = 'testing'
+        subject.client_setup = true
+        records = subject.dns_records
+        expect(records).to include(name: 'mta-sts.example.org', type: 'CNAME', value: 'answers.example.net.')
+        expect(records).to include(name: 'autodiscover.example.com', type: 'CNAME', value: 'answers.example.net.')
+        expect(records).to include(name: '_autodiscover._tcp.example.com', type: 'SRV', value: '0 0 443 answers.example.net.')
+        expect(records).to include(name: '_imaps._tcp.example.com', type: 'SRV', value: '0 1 993 mail.example.com.')
+      end
+
+      it 'should write no CNAME for a name that guest carries itself, which has its address records already' do
+        subject.tls_policy = 'testing'
+        subject.client_setup = true
+        names = subject.dns_records.select { |r| r[:type] == 'CNAME' }.map { |r| r[:name] }
+        expect(names).to eq %w[autodiscover.example.com mta-sts.example.org autoconfig.example.org autodiscover.example.org]
+        expect(subject.dns_records).to include(name: '_mta-sts.example.com', type: 'TXT', value: "v=STSv1; id=#{subject.tls_policy_id}")
+      end
+
+      it 'should not answer on its own guest' do
+        subject.tls_policy = 'testing'
+        expect(subject.web_answers_here?).to eq false
+      end
+    end
+
+    it 'should answer on its own guest where that has the web server' do
+      expect(subject.web_answers_here?).to eq false
+      subject.client_setup = true
+      expect(subject.web_guest).to eq guest
+      expect(subject.web_answers_here?).to eq true
+    end
+
+    it 'should find the guest whose web server names this one, before its own' do
+      mail_guest = Factory(:guest)
+      mail = mail_guest.services.build({ domains: %w[example.com], hostname: 'mail.example.com', tls_policy: 'testing' }, CloudModel::Services::Mail)
+      expect(mail.web_guest).to be_nil
+      mail.valid?
+      expect(mail.errors[:tls_policy]).to eq ['needs a web server: on the guest, or on another guest that answers for this one']
+
+      other = Factory(:guest)
+      web = other.services.build({ name: 'web', ssl_supported: false, mail_answers_guest_id: mail_guest.id }, CloudModel::Services::Nginx)
+      web.save!(validate: false)
+      expect(mail.web_guest).to eq other
+      mail.valid?
+      expect(mail.errors[:tls_policy]).to be_empty
+
+      mail_guest.services.build({ name: 'own', ssl_supported: false }, CloudModel::Services::Nginx)
+      expect(mail.own_web_server?).to eq true
+      expect(mail.web_guest).to eq other
+      expect(mail.web_answers_here?).to eq false
+    end
+
     it 'should need a web server on the guest for either' do
       allow(guest).to receive(:services).and_return [subject]
       subject.valid?
@@ -938,8 +997,8 @@ describe CloudModel::Services::Mail do
       subject.tls_policy = 'testing'
       subject.client_setup = true
       subject.valid?
-      expect(subject.errors[:tls_policy]).to eq ['needs a web server on the guest']
-      expect(subject.errors[:client_setup]).to eq ['needs a web server on the guest']
+      expect(subject.errors[:tls_policy]).to eq ['needs a web server: on the guest, or on another guest that answers for this one']
+      expect(subject.errors[:client_setup]).to eq ['needs a web server: on the guest, or on another guest that answers for this one']
       allow(guest).to receive(:services).and_return [subject, nginx]
       subject.valid?
       expect(subject.errors[:tls_policy] + subject.errors[:client_setup]).to be_empty

@@ -406,6 +406,7 @@ module CloudModel
         end
 
         BASIC_AUTH_USER_FILE_TEMPLATE = '/cloud_model/guest/etc/nginx/htpasswd'.freeze
+        MAIL_ANSWERS_TEMPLATE = '/cloud_model/guest/etc/nginx/server.d/mail.conf'.freeze
 
         # The htpasswd file of the basic auth (Nginx#basic_auth?): readable by
         # the www workers that check it, not by anyone else.
@@ -434,6 +435,10 @@ module CloudModel
           # App Stuff
           # TODO: Move to web locations
           mkdir_p "#{@guest.deploy_path}/etc/nginx/server.d"
+          # what this web server answers for the mail service of another guest
+          if (mail = @model.mail_answers_service)
+            render_to_remote MAIL_ANSWERS_TEMPLATE, "#{@guest.deploy_path}#{CloudModel::Services::Mail::WEB_CONFIG}", 0644, guest: mail.guest, model: mail
+          end
           if @model.web_locations.where(location: '/').count == 0
             if @model.reverse_proxy_supported?
               render_to_remote "/cloud_model/guest/etc/nginx/server.d/proxy.conf", "#{@guest.deploy_path}/etc/nginx/server.d/proxy.conf", guest: @guest, model: @model
@@ -616,11 +621,18 @@ module CloudModel
             files << {template: BASIC_AUTH_USER_FILE_TEMPLATE, path: CloudModel::Services::Nginx::BASIC_AUTH_USER_FILE, mode: '0640', group: 'www'}
           end
 
+          # The answers for another guest's mail service follow that service:
+          # a changed TLS policy has to be served before its new id is in
+          # the DNS, and a sync does that without a redeploy.
+          if (mail = @model.mail_answers_service)
+            files << {template: MAIL_ANSWERS_TEMPLATE, path: CloudModel::Services::Mail::WEB_CONFIG, locals: {guest: mail.guest, model: mail}}
+          end
+
           certbot_cert = certbot_cert_available.nil? ? certbot_cert_available? : certbot_cert_available
           files.each do |file|
             # upload_to_guest/render_to_remote write via IO#puts — hash the
             # content as it lands on disk (with trailing newline).
-            content = render file[:template], guest: @guest, model: @model, certbot_cert_available: certbot_cert
+            content = render file[:template], {guest: @guest, model: @model, certbot_cert_available: certbot_cert}.merge(file[:locals] || {})
             content += "\n" unless content.end_with? "\n"
             file[:content] = content
             file[:hash] = Digest::SHA256.hexdigest content
