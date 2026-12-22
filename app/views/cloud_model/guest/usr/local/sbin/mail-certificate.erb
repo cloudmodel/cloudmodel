@@ -1,0 +1,31 @@
+#!/bin/sh
+# Rendered by cloudmodel. Gives Postfix and Dovecot the certificate that
+# Let's Encrypt gave the web server of this guest: copies it when it is
+# there, differs from what the daemons have and names the mail server,
+# then has both read it. Says nothing and changes nothing otherwise.
+LIVE=<%= model.certbot_live_dir.to_s.shellescape %>
+NAME=<%= model.effective_hostname.to_s.shellescape %>
+CRT=<%= CloudModel::Services::Mail::CERT_PATH %>
+KEY=<%= CloudModel::Services::Mail::KEY_PATH %>
+
+[ -s "$LIVE/fullchain.pem" ] && [ -s "$LIVE/privkey.pem" ] || exit 0
+cmp -s "$LIVE/fullchain.pem" "$CRT" && cmp -s "$LIVE/privkey.pem" "$KEY" && exit 0
+
+if ! openssl x509 -in "$LIVE/fullchain.pem" -noout -checkhost "$NAME" 2>/dev/null | grep -q 'does match'; then
+  echo "mail-certificate: the certificate of the web server does not name $NAME" >&2
+  exit 1
+fi
+if ! openssl x509 -in "$LIVE/fullchain.pem" -noout -checkend 0 >/dev/null 2>&1; then
+  echo "mail-certificate: the certificate of the web server has run out" >&2
+  exit 1
+fi
+
+umask 077
+cp "$LIVE/privkey.pem" "$KEY.new" && cp "$LIVE/fullchain.pem" "$CRT.new" || exit 1
+chmod 600 "$KEY.new" && chmod 644 "$CRT.new"
+mv "$KEY.new" "$KEY" && mv "$CRT.new" "$CRT" || exit 1
+
+for unit in dovecot postfix; do
+  systemctl is-active --quiet "$unit" 2>/dev/null && systemctl reload "$unit"
+done
+exit 0

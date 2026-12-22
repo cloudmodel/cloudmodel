@@ -312,7 +312,13 @@ module CloudModel
           key = CloudModel::Services::Mail::KEY_PATH
           chroot! @guest.deploy_path, "mkdir -p #{tls_dir} && chmod 755 #{tls_dir}", "Failed to create the certificate directory"
 
-          if (cert = @model.ssl_cert)
+          if @model.ssl_certbot
+            write_certbot_copy
+            cert = nil
+          else
+            cert = @model.ssl_cert
+          end
+          if cert
             upload_to_guest [cert.crt, cert.ca].map(&:to_s).reject(&:blank?).join("\n"), crt, "0644"
             upload_to_guest cert.key.to_s, key, "0600"
           else
@@ -321,6 +327,22 @@ module CloudModel
             chroot! @guest.deploy_path, "test -s #{key} || openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj #{subject.shellescape} -addext #{"subjectAltName=DNS:#{@model.effective_hostname}".shellescape} -keyout #{key} -out #{crt}", "Failed to make a self-signed certificate"
             chroot! @guest.deploy_path, "chmod 600 #{key} && chmod 644 #{crt}", "Failed to protect the certificate key"
           end
+        end
+
+        # With Let's Encrypt the daemons start with the self-signed
+        # certificate and the guest fetches the real one from the web
+        # server's certbot: at boot after nginx (which asks for it when it
+        # starts), after each nightly run of the renewal (which also asks
+        # again while there is none), and from certbot's own hook.
+        def write_certbot_copy
+          script = CloudModel::Services::Mail::CERTIFICATE_SCRIPT
+          locals = { guest: @guest, model: @model }
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-certificate", script, 0755, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-certificate.service", "/etc/systemd/system/mail-certificate.service", 0644, locals
+          chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/certbot-renew.service.d /etc/letsencrypt/renewal-hooks/deploy /etc/systemd/system/multi-user.target.wants && " \
+            "printf '[Service]\\nExecStartPost=-%s\\n' #{script} > /etc/systemd/system/certbot-renew.service.d/mail.conf && " \
+            "ln -sf #{script} /etc/letsencrypt/renewal-hooks/deploy/mail-certificate && " \
+            "ln -sf /etc/systemd/system/mail-certificate.service /etc/systemd/system/multi-user.target.wants/", "Failed to set up the copy of the certificate"
         end
       end
     end

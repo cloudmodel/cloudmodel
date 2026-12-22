@@ -40,6 +40,7 @@ module CloudModel
         [ -n "$newest" ] && echo "signatures_age=$(( now - newest ))"
         end=$(openssl x509 -enddate -noout -in "$CERT" 2>/dev/null | cut -d= -f2)
         [ -n "$end" ] && echo "certificate_days=$(( ( $(date -d "$end" +%s) - now ) / 86400 ))"
+        [ -n "$end" ] && [ "$(openssl x509 -issuer -noout -in "$CERT" 2>/dev/null | cut -d= -f2-)" = "$(openssl x509 -subject -noout -in "$CERT" 2>/dev/null | cut -d= -f2-)" ] && echo "certificate_own=1"
         [ -e "$PROBE/received" ] && echo "probe_age=$(( now - $(stat -c %Y "$PROBE/received") ))"
         [ -d "$PROBE" ] && [ ! -e "$PROBE/received" ] && echo "probe_age=-1"
         [ -x "$REPORTS" ] && "$REPORTS" summary 2>/dev/null
@@ -115,6 +116,7 @@ module CloudModel
         end
         status['signatures_age'] = values['signatures_age'].to_i if spam_filter && virus_scan && values.key?('signatures_age')
         status['certificate_days'] = values['certificate_days'].to_i if values.key?('certificate_days')
+        status['certificate_waiting'] = values['certificate_own'] == '1' if ssl_certbot && values.key?('certificate_days')
         status['probe_age'] = values['probe_age'].to_i if values.key?('probe_age')
         if delivery_reports && values.key?('dmarc_reports')
           status['reports'] = %w[dmarc_reports dmarc_messages dmarc_failed tls_reports tls_sessions tls_failed].to_h { |key| [key, values[key].to_i] }

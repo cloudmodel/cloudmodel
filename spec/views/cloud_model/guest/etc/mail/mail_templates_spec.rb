@@ -292,6 +292,82 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the certificate from Let\'s Encrypt' do
+    require 'tmpdir'
+    require 'open3'
+
+    def make_certificate dir, name, days: 30
+      FileUtils.mkdir_p dir
+      system('openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', days.to_s,
+             '-subj', "/CN=#{name}", '-addext', "subjectAltName=DNS:#{name}", '-keyout', "#{dir}/privkey.pem", '-out', "#{dir}/fullchain.pem",
+             out: File::NULL, err: File::NULL) or raise 'no certificate'
+    end
+
+    # the script as rendered, with its paths led into a directory of the
+    # test and a systemctl that says both daemons run and notes the reloads
+    def run_script root
+      allow(guest).to receive(:external_hostname).and_return 'web.example.com'
+      render template: 'cloud_model/guest/usr/local/sbin/mail-certificate', locals: { guest: guest, model: model }
+      script = rendered.gsub('/etc/letsencrypt', "#{root}/letsencrypt").gsub('/etc/mail/tls', "#{root}/tls")
+      FileUtils.mkdir_p ["#{root}/bin", "#{root}/tls"]
+      File.write "#{root}/bin/systemctl", "#!/bin/sh\n[ \"$1\" = reload ] && echo \"$2\" >> #{root}/reloads\nexit 0\n"
+      File.chmod 0755, "#{root}/bin/systemctl"
+      File.write "#{root}/script", script
+      out, status = Open3.capture2e({ 'PATH' => "#{root}/bin:#{ENV['PATH']}" }, 'sh', "#{root}/script")
+      [status.exitstatus, out]
+    end
+
+    it 'reads the certificate certbot keeps for the guest and writes where the daemons read' do
+      allow(guest).to receive(:external_hostname).and_return 'web.example.com'
+      render template: 'cloud_model/guest/usr/local/sbin/mail-certificate', locals: { guest: guest, model: model }
+      expect(rendered).to include "LIVE=/etc/letsencrypt/live/web.example.com\n"
+      expect(rendered).to include "NAME=mail.example.com\n"
+      expect(rendered).to include "CRT=/etc/mail/tls/mail.crt\n"
+    end
+
+    it 'does nothing while there is no certificate' do
+      Dir.mktmpdir do |root|
+        expect(run_script(root)).to eq [0, '']
+        expect(Dir.children("#{root}/tls")).to eq []
+      end
+    end
+
+    it 'copies a certificate that names the mail server, keeps the key closed, reloads both daemons, and once only' do
+      Dir.mktmpdir do |root|
+        live = "#{root}/letsencrypt/live/web.example.com"
+        make_certificate live, 'mail.example.com'
+        File.write "#{root}/tls-old", 'x'
+        expect(run_script(root)).to eq [0, '']
+        expect(File.read("#{root}/tls/mail.crt")).to eq File.read("#{live}/fullchain.pem")
+        expect(File.read("#{root}/tls/mail.key")).to eq File.read("#{live}/privkey.pem")
+        expect(File.stat("#{root}/tls/mail.key").mode & 0777).to eq 0600
+        expect(File.stat("#{root}/tls/mail.crt").mode & 0777).to eq 0644
+        expect(File.read("#{root}/reloads")).to eq "dovecot\npostfix\n"
+        expect(run_script(root)).to eq [0, '']
+        expect(File.read("#{root}/reloads")).to eq "dovecot\npostfix\n"
+      end
+    end
+
+    it 'leaves what the daemons have when the certificate does not name the mail server, and says so' do
+      Dir.mktmpdir do |root|
+        make_certificate "#{root}/letsencrypt/live/web.example.com", 'web.example.com'
+        FileUtils.mkdir_p "#{root}/tls"
+        File.write "#{root}/tls/mail.crt", 'OLD'
+        status, out = run_script(root)
+        expect(status).to eq 1
+        expect(out).to include 'does not name mail.example.com'
+        expect(File.read("#{root}/tls/mail.crt")).to eq 'OLD'
+        expect(File.exist?("#{root}/reloads")).to eq false
+      end
+    end
+
+    it 'runs once the web server is up' do
+      unit = render_template('systemd/system/mail-certificate_service')
+      expect(unit).to include "After=nginx.service dovecot.service postfix.service\n"
+      expect(unit).to include "ExecStart=/usr/local/sbin/mail-certificate\n"
+    end
+  end
+
   describe 'the delivery probe' do
     it 'sends a mail to a local address and notes its arrival, reading nothing' do
       render template: 'cloud_model/guest/usr/local/sbin/mail-probe', locals: { guest: guest, model: model }

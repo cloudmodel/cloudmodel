@@ -195,6 +195,26 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should start with a self-signed certificate and set up the copy of the web server\'s with Let\'s Encrypt' do
+      model.ssl_certbot = true
+      allow(model).to receive(:ssl_cert).and_return CloudModel::Certificate.new(crt: 'CRT', ca: 'CA', key: 'KEY')
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /openssl req -x509/, anything)
+      expect(subject).not_to receive(:upload_to_guest).with(anything, %r{\A/etc/mail/tls/}, anything)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-certificate', '/usr/local/sbin/mail-certificate', 0755, { guest: guest, model: model })
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-certificate.service', '/etc/systemd/system/mail-certificate.service', 0644, { guest: guest, model: model })
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs',
+        "mkdir -p /etc/systemd/system/certbot-renew.service.d /etc/letsencrypt/renewal-hooks/deploy /etc/systemd/system/multi-user.target.wants && " \
+        "printf '[Service]\\nExecStartPost=-%s\\n' /usr/local/sbin/mail-certificate > /etc/systemd/system/certbot-renew.service.d/mail.conf && " \
+        "ln -sf /usr/local/sbin/mail-certificate /etc/letsencrypt/renewal-hooks/deploy/mail-certificate && " \
+        "ln -sf /etc/systemd/system/mail-certificate.service /etc/systemd/system/multi-user.target.wants/", anything)
+      subject.write_config
+    end
+
+    it 'should set up no copy without Let\'s Encrypt' do
+      expect(subject).not_to receive(:render_to_guest).with(%r{mail-certificate}, any_args)
+      subject.write_config
+    end
+
     it 'should put the CA of the token provider in place when there is one' do
       model.oauth2_introspection_url = 'https://auth.example.com/oauth/userinfo'
       model.oauth2_ca = 'CA PEM'

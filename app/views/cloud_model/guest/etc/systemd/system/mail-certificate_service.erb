@@ -1,0 +1,11 @@
+[Unit]
+Description=Give the mail server the certificate of the web server
+# nginx asks Let's Encrypt for the certificate when it starts
+After=nginx.service dovecot.service postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=<%= CloudModel::Services::Mail::CERTIFICATE_SCRIPT %>
+
+[Install]
+WantedBy=multi-user.target

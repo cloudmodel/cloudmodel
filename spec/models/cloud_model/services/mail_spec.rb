@@ -761,6 +761,15 @@ describe CloudModel::Services::Mail do
       )
     end
 
+    it 'should say that the certificate of Let\'s Encrypt is still awaited while the server shows its own' do
+      allow(guest).to receive(:exec).and_return [true, answer + "certificate_own=1\n"]
+      expect(subject.guest_status).not_to have_key 'certificate_waiting'
+      subject.ssl_certbot = true
+      expect(subject.guest_status['certificate_waiting']).to eq true
+      allow(guest).to receive(:exec).and_return [true, answer]
+      expect(subject.guest_status['certificate_waiting']).to eq false
+    end
+
     it 'should read the age of the signatures with the virus scan only' do
       subject.virus_scan = true
       allow(guest).to receive(:exec).and_return [true, answer]
@@ -857,6 +866,55 @@ describe CloudModel::Services::Mail do
       allow(guest).to receive(:current_lxd_container).and_return double(name: 'mail06-1')
       expect(host).to receive(:exec!).with(%r{\Aecho CRT\\ \\'x\\' \| lxc file push - mail06-1/etc/mail/tls/mail\.crt\z}, anything)
       expect(host).to receive(:exec!).with(/lxc exec mail06-1 -- sh -c 'systemctl reload dovecot && systemctl reload postfix'/, anything)
+      subject.update_crt
+    end
+  end
+
+  describe 'certificate from Let\'s Encrypt' do
+    subject { CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com] }
+    let(:nginx) { CloudModel::Services::Nginx.new ssl_supported: true, ssl_certbot: true }
+
+    before do
+      allow(guest).to receive(:external_hostname).and_return 'web.example.com'
+      allow(guest).to receive(:external_alt_names).and_return %w[Mail.example.com]
+      allow(guest).to receive(:services).and_return [subject, nginx]
+    end
+
+    it { expect(subject).to have_field(:ssl_certbot).of_type(Mongoid::Boolean).with_default_value_of(false) }
+
+    it 'should take the certificate certbot keeps under the name of the guest' do
+      expect(subject.certbot_live_dir).to eq '/etc/letsencrypt/live/web.example.com'
+    end
+
+    it 'should be fine beside a web server with Let\'s Encrypt when the guest carries the name of the mail server' do
+      subject.ssl_certbot = true
+      subject.valid?
+      expect(subject.errors[:ssl_certbot]).to be_empty
+    end
+
+    it 'should need the web server that asks for the certificate' do
+      subject.ssl_certbot = true
+      nginx.ssl_certbot = false
+      subject.valid?
+      expect(subject.errors[:ssl_certbot]).to eq ["needs a web server with Let's Encrypt on the guest: that one asks for the certificate"]
+      allow(guest).to receive(:services).and_return [subject]
+      subject.valid?
+      expect(subject.errors[:ssl_certbot]).to eq ["needs a web server with Let's Encrypt on the guest: that one asks for the certificate"]
+    end
+
+    it 'should need its name among the names of the guest' do
+      subject.ssl_certbot = true
+      allow(guest).to receive(:external_alt_names).and_return %w[other.example.com]
+      subject.valid?
+      expect(subject.errors[:ssl_certbot]).to eq ['needs mail.example.com as a name of the guest: the certificate holds the names of the guest only']
+    end
+
+    it 'should drop a chosen certificate and leave renewals to the guest' do
+      subject.ssl_cert_id = BSON::ObjectId.new
+      subject.ssl_certbot = true
+      subject.valid?
+      expect(subject.ssl_cert_id).to be_nil
+      expect(guest).not_to receive(:host)
       subject.update_crt
     end
   end

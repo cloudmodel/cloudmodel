@@ -312,6 +312,17 @@ module CloudModel
       #   @return [CloudModel::Certificate, nil] certificate of {#effective_hostname}
       belongs_to :ssl_cert, class_name: 'CloudModel::Certificate', optional: true
 
+      # @!attribute [rw] ssl_certbot
+      #   @return [Boolean] whether Postfix and Dovecot use the certificate
+      #     Let's Encrypt gives the web server of the guest (an {Nginx}
+      #     service with `ssl_certbot` beside this one) instead of
+      #     {#ssl_cert}. The name the service greets with has to be a name
+      #     of the guest, so that the certificate holds it. The daemons
+      #     start with a self-signed certificate and get the real one from
+      #     {CERTIFICATE_SCRIPT}: at boot once the web server is up, and
+      #     after every run of the renewal.
+      field :ssl_certbot, type: Mongoid::Boolean, default: false
+
       # Guest OS versions that ship Dovecot 2.4.
       OS_VERSIONS = %w[debian-13].freeze
 
@@ -325,6 +336,9 @@ module CloudModel
       CERT_PATH = "#{TLS_DIR}/mail.crt".freeze
       KEY_PATH = "#{TLS_DIR}/mail.key".freeze
       OAUTH2_CA_PATH = "#{TLS_DIR}/oauth2-ca.crt".freeze
+      # Copies the certificate of the guest's web server to where the mail
+      # daemons read theirs, when it changed and names the mail server.
+      CERTIFICATE_SCRIPT = '/usr/local/sbin/mail-certificate'.freeze
       # A password field no password fits (an empty one would fit the empty password).
       NO_PASSWORD = '{CRYPT}*'.freeze
 
@@ -499,6 +513,8 @@ module CloudModel
       validates :dmarc_policy, inclusion: { in: DMARC_POLICIES }
       validates :tls_policy, inclusion: { in: TLS_POLICIES }, allow_blank: true
       validate :web_answers_need_a_web_server
+      before_validation :clear_ssl_cert_for_certbot
+      validate :certbot_needs_the_web_server_and_the_name
       validate :screening_lists_must_be_lists
       validate :blocked_attachments_must_be_extensions
       validate :report_addresses_must_be_free
@@ -1002,9 +1018,16 @@ module CloudModel
         monitoring_tcp_open?(guest.private_address, IMAPS_PORT) && monitoring_tcp_open?(guest.private_address, SMTP_PORT)
       end
 
+      # @return [String, nil] where certbot keeps the certificate of the guest
+      def certbot_live_dir
+        name = guest&.external_hostname.presence
+        "/etc/letsencrypt/live/#{name}" if name
+      end
+
       # Puts a renewed certificate in place and has both daemons read it.
+      # With {#ssl_certbot} the guest does that itself.
       def update_crt(options = {})
-        return unless ssl_cert
+        return if ssl_certbot || !ssl_cert
 
         puts "  - Updating mail cert #{ssl_cert.name} on guest #{guest.name}" if options[:debug]
         lxc = guest.current_lxd_container.name
@@ -1032,6 +1055,23 @@ module CloudModel
       def screening_lists_must_be_lists
         bad = Array(screening_lists).reject { |list| list.to_s.match?(SCREENING_LIST_FORMAT) }
         errors.add :screening_lists, "holds what is no block list: #{bad.join(', ')}" if bad.any?
+      end
+
+      def clear_ssl_cert_for_certbot
+        self.ssl_cert_id = nil if ssl_certbot
+      end
+
+      def certbot_needs_the_web_server_and_the_name
+        return unless ssl_certbot && guest
+
+        unless guest.services.any? { |service| service.is_a?(CloudModel::Services::Nginx) && service.ssl_supported? && service.ssl_certbot? }
+          errors.add :ssl_certbot, "needs a web server with Let's Encrypt on the guest: that one asks for the certificate"
+          return
+        end
+        names = [guest.external_hostname, *guest.external_alt_names].compact.map { |name| name.to_s.downcase }
+        return if names.include?(effective_hostname.to_s.downcase)
+
+        errors.add :ssl_certbot, "needs #{effective_hostname} as a name of the guest: the certificate holds the names of the guest only"
       end
 
       def web_answers_need_a_web_server

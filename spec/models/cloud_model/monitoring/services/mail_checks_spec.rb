@@ -50,6 +50,18 @@ describe CloudModel::Monitoring::Services::MailChecks do
       expect(subject).to have_received(:do_check).with(:filter_down, 'Filter answers', { critical: false }, anything)
     end
 
+    it 'should warn while a server with Let\'s Encrypt still shows its own certificate, and say nothing without' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'certificate_days' => 800, 'certificate_waiting' => true)
+      subject.check
+      expect(subject).to have_received(:do_check).with(:certificate_waiting, "Certificate comes from Let's Encrypt", { warning: true }, hash_including(:message))
+    end
+
+    it 'should not ask where the certificate comes from for a chosen one' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'certificate_days' => 80)
+      subject.check
+      expect(subject).not_to have_received(:do_check).with(:certificate_waiting, any_args)
+    end
+
     it 'should watch the mail that waits, the signatures, the certificate and the delivery probe' do
       allow(subject).to receive(:data).and_return(healthy: true, 'queue' => { 'size' => 9, 'deferred' => 7, 'oldest' => 60 },
                                                   'signatures_age' => 172_800, 'certificate_days' => 12, 'probe_age' => 700)

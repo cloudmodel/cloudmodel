@@ -41,6 +41,11 @@ module CloudModel
             do_check_above_value :certificate_days, data['certificate_days'], { fatal: 0, critical: 7, warning: 21 }, name: 'Days the certificate is still good', unit: ' days'
           end
 
+          unless data['certificate_waiting'].nil?
+            do_check :certificate_waiting, "Certificate comes from Let's Encrypt", { warning: data['certificate_waiting'] },
+              message: "The mail server still shows the self-signed certificate it starts with: Let's Encrypt gave the web server of the guest none yet, or none that names the mail server"
+          end
+
           if (age = data['probe_age'])
             interval = CloudModel::Services::MailMonitoring::PROBE_INTERVAL * 60
             # -1: the guest never got its own mail

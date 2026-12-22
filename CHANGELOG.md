@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A mail service can use the Let's Encrypt certificate of its guest**
+  (`ssl_certbot`): Postfix and Dovecot start with a self-signed certificate
+  and get the one certbot keeps for the web server of the guest — at boot,
+  after every renewal run and from certbot's hook —, when it names the mail
+  server. Needs an Nginx service with Let's Encrypt beside it and the mail
+  server's name among the names of the guest. The monitoring warns while
+  the server still shows its own certificate.
+
 - **The web answers of a mail service can come from another guest**: an Nginx
   service may name a guest whose mail service it answers for
   (`mail_answers_guest`): the TLS policy and the settings mail programs ask
