@@ -101,6 +101,59 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'reports of other servers' do
+    it { expect(subject).to have_field(:dmarc_policy).of_type(String).with_default_value_of 'quarantine' }
+    it { expect(subject).to have_field(:delivery_reports).of_type(Mongoid::Boolean).with_default_value_of true }
+
+    it 'should take the three policies and no other' do
+      %w[none quarantine reject].each do |policy|
+        subject.dmarc_policy = policy
+        expect(subject).to be_valid, policy
+      end
+      ['', 'drop', 'reject; x'].each do |policy|
+        subject.dmarc_policy = policy
+        expect(subject).not_to be_valid, policy
+      end
+    end
+
+    it 'should keep two addresses of every domain for itself' do
+      subject.domains = %w[example.com example.org]
+      expect(subject.report_addresses).to eq %w[dmarc-reports@example.com tls-reports@example.com dmarc-reports@example.org tls-reports@example.org]
+      subject.delivery_reports = false
+      expect(subject.report_addresses).to eq []
+    end
+
+    it 'should refuse a mailbox or an alias at one of these addresses' do
+      subject.mailboxes = %w[ada@example.com dmarc-reports@example.com]
+      expect(subject).not_to be_valid
+      expect(subject.errors[:delivery_reports].join).to include 'dmarc-reports@example.com'
+      subject.mailboxes = %w[ada@example.com]
+      subject.aliases = 'tls-reports@example.com ada@example.com'
+      expect(subject).not_to be_valid
+      subject.delivery_reports = false
+      expect(subject).to be_valid
+    end
+
+    it 'should tell the script the domains, where to keep its sums and for how long' do
+      expect(subject.reports_config).to eq(domains: %w[example.com], dir: '/var/spool/mail-reports', keep_days: 35)
+    end
+
+    it 'should read what the guest counted' do
+      expect(guest).to receive(:exec).with('/usr/local/sbin/mail-reports json').and_return [true, '{"dmarc":{"example.com":{"2026-12-21":{"reports":1,"messages":4,"failed":1}}},"tls":{}}']
+      expect(subject.delivery_report).to eq('dmarc' => { 'example.com' => { '2026-12-21' => { 'reports' => 1, 'messages' => 4, 'failed' => 1 } } }, 'tls' => {})
+    end
+
+    it 'should have no report when the guest cannot be asked, answers nonsense or counts none' do
+      allow(guest).to receive(:exec).and_return [false, '']
+      expect(subject.delivery_report).to eq nil
+      allow(guest).to receive(:exec).and_return [true, 'Traceback']
+      expect(subject.delivery_report).to eq nil
+      subject.delivery_reports = false
+      expect(guest).not_to receive(:exec)
+      expect(subject.delivery_report).to eq nil
+    end
+  end
+
   describe 'send limit' do
     it { expect(subject).to have_field(:send_limit).of_type(Integer).with_default_value_of 500 }
     it { expect(subject.send_limit?).to eq true }
@@ -256,8 +309,21 @@ describe CloudModel::Services::Mail do
       records = subject.dns_records
       expect(records).to include(name: 'example.com', type: 'MX', value: '10 mail.example.com.')
       expect(records).to include(name: 'example.org', type: 'TXT', value: 'v=spf1 mx -all')
-      expect(records).to include(name: '_dmarc.example.org', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:postmaster@example.org')
-      expect(records.size).to eq 7
+      expect(records).to include(name: '_dmarc.example.org', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:dmarc-reports@example.org')
+      expect(records).to include(name: '_smtp._tls.example.org', type: 'TXT', value: 'v=TLSRPTv1; rua=mailto:tls-reports@example.org')
+      expect(records.size).to eq 9
+    end
+
+    it 'should ask receivers for what the policy says' do
+      subject.dmarc_policy = 'reject'
+      expect(subject.dns_records).to include(name: '_dmarc.example.com', type: 'TXT', value: 'v=DMARC1; p=reject; rua=mailto:dmarc-reports@example.com')
+    end
+
+    it 'should send DMARC reports to the postmaster and ask for no TLS reports when the guest counts none' do
+      subject.delivery_reports = false
+      records = subject.dns_records
+      expect(records).to include(name: '_dmarc.example.com', type: 'TXT', value: 'v=DMARC1; p=quarantine; rua=mailto:postmaster@example.com')
+      expect(records.map { |r| r[:name] }).not_to include '_smtp._tls.example.com'
     end
 
     it 'should let the host name the server greets with send as itself, once' do
@@ -639,6 +705,12 @@ describe CloudModel::Services::Mail do
         signatures_age=90000
         certificate_days=41
         probe_age=540
+        dmarc_reports=3
+        dmarc_messages=52
+        dmarc_failed=7
+        tls_reports=1
+        tls_sessions=32
+        tls_failed=2
       OUT
     end
 
@@ -646,7 +718,7 @@ describe CloudModel::Services::Mail do
       expect(guest).to receive(:exec) do |command|
         expect(command).to start_with 'sh -c '
         script = Shellwords.split(command).last
-        expect(script).to start_with "UNITS=dovecot\\ postfix\\ redis-server\\ rspamd\\ fail2ban; CERT=/etc/mail/tls/mail.crt; PROBE=/var/spool/mail-probe\n"
+        expect(script).to start_with "UNITS=dovecot\\ postfix\\ redis-server\\ rspamd\\ fail2ban; CERT=/etc/mail/tls/mail.crt; PROBE=/var/spool/mail-probe; REPORTS=/usr/local/sbin/mail-reports\n"
         expect(script).not_to match(/vmail|doveadm|postcat/)
         [true, answer]
       end
@@ -660,7 +732,8 @@ describe CloudModel::Services::Mail do
         'units_down' => %w[rspamd],
         'filter' => { 'up' => false, 'scanned' => 120, 'learned' => 4 },
         'certificate_days' => 41,
-        'probe_age' => 540
+        'probe_age' => 540,
+        'reports' => { 'dmarc_reports' => 3, 'dmarc_messages' => 52, 'dmarc_failed' => 7, 'tls_reports' => 1, 'tls_sessions' => 32, 'tls_failed' => 2 }
       )
     end
 

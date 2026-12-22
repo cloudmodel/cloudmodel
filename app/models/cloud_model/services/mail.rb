@@ -54,7 +54,11 @@ module CloudModel
     #
     # {#dns_records} lists what the DNS of each domain has to say (MX, SPF,
     # DKIM, DMARC) before the world accepts its mail; setting the records
-    # is not done here.
+    # is not done here. Receivers are asked to treat mail that fails the
+    # checks as {#dmarc_policy} says. With {#delivery_reports} the reports
+    # other servers send about the mail of a domain (DMARC, TLS) arrive at
+    # addresses of their own, `dmarc-reports@` and `tls-reports@`, and are
+    # counted in the guest instead of read by somebody ({#delivery_report}).
     #
     # Needs Dovecot 2.4 and its configuration syntax: the guest OS must be
     # one of {OS_VERSIONS}.
@@ -139,6 +143,19 @@ module CloudModel
       #     moved into the Junk folder is junk, one moved out of it (not
       #     into the trash) is not. Needs the filter.
       field :junk_learning, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] dmarc_policy
+      #   @return [String] what receivers are asked to do with mail under a
+      #     domain that fails its checks: `none` (only report), `quarantine`
+      #     (treat as junk) or `reject`
+      field :dmarc_policy, type: String, default: 'quarantine'
+
+      # @!attribute [rw] delivery_reports
+      #   @return [Boolean] take the reports other servers send about the
+      #     mail of the domains (DMARC, TLS) at addresses of their own and
+      #     count them in the guest; off, DMARC reports are asked to go to
+      #     the postmaster
+      field :delivery_reports, type: Mongoid::Boolean, default: true
 
       # @!attribute [rw] user_rules
       #   @return [Boolean] let users keep Sieve scripts of their own and
@@ -249,6 +266,18 @@ module CloudModel
       # Port rspamd takes mail from Postfix on (milter), on localhost.
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
+      DMARC_POLICIES = %w[none quarantine reject].freeze
+      # Reports of other servers about the mail of the domains: the script
+      # that counts them, its settings, where it keeps its sums (they start
+      # anew with a deploy), for how many days, the local name Postfix
+      # pipes them to, and the addresses of a domain they are sent to.
+      REPORTS_SCRIPT = '/usr/local/sbin/mail-reports'.freeze
+      REPORTS_CONFIG = '/etc/mail/reports.json'.freeze
+      REPORTS_DIR = '/var/spool/mail-reports'.freeze
+      REPORTS_KEEP_DAYS = 35
+      REPORTS_ALIAS = 'mail-reports'.freeze
+      REPORT_ADDRESSES = { dmarc: 'dmarc-reports', tls: 'tls-reports' }.freeze
+
       # Learning from what users move: the rules Dovecot runs when a mail
       # is moved into or out of the Junk folder, and the programs they
       # hand the mail to.
@@ -362,6 +391,8 @@ module CloudModel
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
       validates :send_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, allow_nil: true
+      validates :dmarc_policy, inclusion: { in: DMARC_POLICIES }
+      validate :report_addresses_must_be_free
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
       validates :spam_junk_score, numericality: { greater_than: 0 }
       validates :spam_reject_score, numericality: { greater_than: 0 }
@@ -418,6 +449,40 @@ module CloudModel
       # @return [Boolean] whether the filter learns from what users move
       def junk_learning?
         spam_filter && junk_learning
+      end
+
+      # @param kind [Symbol] `:dmarc` or `:tls`
+      # @return [String] the address of a domain such reports are sent to
+      def report_address kind, domain
+        "#{REPORT_ADDRESSES.fetch(kind)}@#{domain}"
+      end
+
+      # @return [Array<String>] the addresses the service keeps for itself
+      def report_addresses
+        return [] unless delivery_reports
+
+        domains.flat_map { |domain| REPORT_ADDRESSES.keys.map { |kind| report_address(kind, domain) } }
+      end
+
+      # @return [Hash] the settings of the script that counts the reports
+      def reports_config
+        { domains: domains, dir: REPORTS_DIR, keep_days: REPORTS_KEEP_DAYS }
+      end
+
+      # What other servers reported about the mail of the domains, as the
+      # guest counted it: `{'dmarc' => {domain => {day => sums}}, 'tls' => …}`.
+      # A DMARC day has `reports`, `messages`, `passed`, `failed` and
+      # `sources` (sending address => `passed`/`failed`), a TLS day
+      # `reports`, `sessions`, `failed` and `failures` (kind => number).
+      # Nobody checks who sent a report: the numbers are for reading.
+      # @return [Hash, nil] nil when the guest cannot be asked
+      def delivery_report
+        return nil unless delivery_reports
+
+        success, out = guest.exec "#{REPORTS_SCRIPT} json"
+        success ? JSON.parse(out.to_s) : nil
+      rescue StandardError
+        nil
       end
 
       # Whether the guest takes mailboxes, addresses and aliases from a
@@ -619,7 +684,9 @@ module CloudModel
 
       # What the DNS of the domains has to say before the world accepts
       # their mail. SPF names this server as the only sender; DMARC asks
-      # receivers to treat what fails as junk and to report to the postmaster.
+      # receivers to treat what fails as {#dmarc_policy} says and to report
+      # (to the address the guest counts reports at, see {#delivery_reports},
+      # where TLS reports go as well; else to the postmaster).
       # @return [Array<Hash>] `:name`, `:type`, `:value`
       def dns_records
         return [] if domains.blank?
@@ -636,7 +703,10 @@ module CloudModel
           if spam_filter && (value = dkim_record_value(domain))
             records << { name: "#{dkim_selector}._domainkey.#{domain}", type: 'TXT', value: value }
           end
-          records << { name: "_dmarc.#{domain}", type: 'TXT', value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@#{domain}" }
+          reports_to = delivery_reports ? report_address(:dmarc, domain) : "postmaster@#{domain}"
+          records << { name: "_dmarc.#{domain}", type: 'TXT', value: "v=DMARC1; p=#{dmarc_policy}; rua=mailto:#{reports_to}" }
+          records << { name: "_smtp._tls.#{domain}", type: 'TXT', value: "v=TLSRPTv1; rua=mailto:#{report_address(:tls, domain)}" } if delivery_reports
+          records
         end
       end
 
@@ -700,6 +770,11 @@ module CloudModel
         alias_targets.fetch(address, []).flat_map do |target|
           alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
         end.uniq
+      end
+
+      def report_addresses_must_be_free
+        taken = report_addresses & (mailboxes + alias_targets.keys)
+        errors.add :delivery_reports, "needs #{taken.join(', ')} for itself" if taken.any?
       end
 
       def ensure_directory_token

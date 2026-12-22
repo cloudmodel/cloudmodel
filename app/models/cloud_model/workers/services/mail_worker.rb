@@ -47,8 +47,9 @@ module CloudModel
             render_to_guest "/cloud_model/guest/etc/postfix/#{table}", "/etc/postfix/#{table}", 0644, locals
           end
           # local mail (cron, bounces to root) needs the alias table; the package makes none when installed unconfigured
-          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && #{probe_alias_command} && newaliases", "Failed to compile the Postfix tables"
+          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && #{local_alias_commands} && newaliases", "Failed to compile the Postfix tables"
           write_probe
+          write_reports if @model.delivery_reports
           # makes the queue directories: Dovecot puts its sockets for Postfix
           # into one of them and starts before Postfix has run once
           chroot! @guest.deploy_path, "postfix check", "Postfix does not accept its configuration"
@@ -72,6 +73,7 @@ module CloudModel
           volumes << "d #{CloudModel::Services::Mail::FILTER_DATA_DIR} 0750 redis redis -\n" if @model.spam_filter
           volumes << "d #{CloudModel::Services::Mail::SIGNATURE_DIR} 0755 clamav clamav -\n" if @model.spam_filter && @model.virus_scan
           volumes << "d #{CloudModel::Services::MailMonitoring::PROBE_DIR} 0755 nobody nogroup -\n"
+          volumes << "d #{CloudModel::Services::Mail::REPORTS_DIR} 0755 nobody nogroup -\n" if @model.delivery_reports
           upload_to_guest volumes, "/etc/tmpfiles.d/mail.conf", "0644"
         end
 
@@ -116,13 +118,34 @@ module CloudModel
           chroot! @guest.deploy_path, "mkdir -p #{monitoring::PROBE_DIR} && chown nobody:nogroup #{monitoring::PROBE_DIR}", "Failed to make the directory of the delivery probe"
         end
 
-        # @return [String] puts the alias of the delivery probe into the
-        #   alias table, once
-        def probe_alias_command
+        # Reports of other servers about the mail of the domains: the
+        # script their addresses are piped to (as nobody), its settings and
+        # the directory it keeps its sums in.
+        def write_reports
+          mail = CloudModel::Services::Mail
+          locals = { guest: @guest, model: @model }
+          chroot! @guest.deploy_path, "command -v python3 >/dev/null || (export DEBIAN_FRONTEND=noninteractive; apt-get install -y python3)", "Failed to install python3 for the delivery reports"
+          upload_to_guest JSON.pretty_generate(@model.reports_config) + "\n", mail::REPORTS_CONFIG, "0644"
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-reports", mail::REPORTS_SCRIPT, 0755, locals
+          chroot! @guest.deploy_path, "mkdir -p #{mail::REPORTS_DIR} && chown nobody:nogroup #{mail::REPORTS_DIR}", "Failed to make the directory of the delivery reports"
+        end
+
+        # @return [Hash{String => String}] local names and the programs
+        #   their mail is piped to
+        def local_aliases
           monitoring = CloudModel::Services::MailMonitoring
-          name = monitoring::PROBE_ADDRESS.split('@').first
-          line = %(#{name}: "|#{monitoring::PROBE_SCRIPT} received")
-          "(grep -q '^#{name}:' /etc/aliases || echo #{line.shellescape} >> /etc/aliases)"
+          mail = CloudModel::Services::Mail
+          aliases = { monitoring::PROBE_ADDRESS.split('@').first => "#{monitoring::PROBE_SCRIPT} received" }
+          aliases[mail::REPORTS_ALIAS] = "#{mail::REPORTS_SCRIPT} receive" if @model.delivery_reports
+          aliases
+        end
+
+        # @return [String] puts the local names into the alias table, once each
+        def local_alias_commands
+          local_aliases.map do |name, program|
+            line = %(#{name}: "|#{program}")
+            "(grep -q '^#{name}:' /etc/aliases || echo #{line.shellescape} >> /etc/aliases)"
+          end.join(' && ')
         end
 
         # Mailboxes, addresses and aliases from a directory: the fixed lists

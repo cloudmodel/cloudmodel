@@ -87,12 +87,12 @@ describe CloudModel::Workers::Services::MailWorker do
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
         expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/postfix/#{file}", "/etc/postfix/#{file}", 0644, locals)
       end
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && newaliases", anything)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && (grep -q '^mail-reports:' /etc/aliases || echo mail-reports:\\ \\\"\\|/usr/local/sbin/mail-reports\\ receive\\\" >> /etc/aliases) && newaliases", anything)
       subject.write_config
     end
 
     it 'should let Postfix check its configuration, which makes the queue directories Dovecot needs' do
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && newaliases", anything).ordered
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && (grep -q '^mail-reports:' /etc/aliases || echo mail-reports:\\ \\\"\\|/usr/local/sbin/mail-reports\\ receive\\\" >> /etc/aliases) && newaliases", anything).ordered
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'postfix check', anything).ordered
       subject.write_config
     end
@@ -106,8 +106,23 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should install the script that counts the reports of other servers, with its settings and the place for its sums' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /command -v python3 .*apt-get install -y python3/, anything)
+      expect(subject).to receive(:upload_to_guest).with(%r{"dir": "/var/spool/mail-reports"}, '/etc/mail/reports.json', '0644')
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-reports', '/usr/local/sbin/mail-reports', 0755, { guest: guest, model: model })
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/spool/mail-reports && chown nobody:nogroup /var/spool/mail-reports', anything)
+      subject.write_config
+    end
+
+    it 'should leave the reports alone when the guest counts none' do
+      model.delivery_reports = false
+      expect(subject).not_to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-reports', any_args)
+      expect(subject).not_to receive(:chroot!).with(anything, /mail-reports/, anything)
+      subject.write_config
+    end
+
     it 'should hand the mailbox directory to its user on every boot, for a volume mounted over it' do
-      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/spool/mail-probe 0755 nobody nogroup -\nd /var/spool/mail-reports 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
       subject.write_config
     end
 
@@ -141,7 +156,7 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should hand the directory of what the filter learned to its Redis on every boot' do
       model.spam_filter = true
       model.dkim_keys = { 'example%2Ecom' => 'KEY' }
-      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/spool/mail-probe 0755 nobody nogroup -\nd /var/spool/mail-reports 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
       subject.write_config
     end
 
@@ -277,7 +292,7 @@ describe CloudModel::Workers::Services::MailWorker do
         expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'rm -rf /var/lib/clamav.seed && cp -al /var/lib/clamav /var/lib/clamav.seed', anything)
         expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/clamav-seed.service', '/etc/systemd/system/clamav-seed.service', 0644, { guest: guest, model: model })
         expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'ln -sf /etc/systemd/system/clamav-seed.service /etc/systemd/system/multi-user.target.wants/', anything)
-        expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/lib/clamav 0755 clamav clamav -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+        expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/lib/clamav 0755 clamav clamav -\nd /var/spool/mail-probe 0755 nobody nogroup -\nd /var/spool/mail-reports 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
         subject.write_config
       end
 

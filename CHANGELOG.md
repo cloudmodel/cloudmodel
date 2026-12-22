@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Mail service counts what other servers report** (`delivery_reports`,
+  on by default): DMARC and TLS reports go to addresses of their own
+  (`dmarc-reports@`, `tls-reports@` of every domain, published in the
+  DMARC record and a new `_smtp._tls` record) and are counted in the
+  guest per domain and day: how much mail under a domain passed or
+  failed, from which sending addresses, and whether servers could deliver
+  to us over TLS. `Mail#delivery_report` reads the sums; the monitoring
+  records them. Until now the reports were asked to go to the postmaster.
+- **The DMARC policy of a mail service can be set** (`dmarc_policy`:
+  `none`, `quarantine` as before, or `reject`).
 - **Virus signatures of the mail service may live on a data volume**
   (`/var/lib/clamav`): a deploy then keeps the signatures the updater
   fetched instead of starting with those of the template. A volume that

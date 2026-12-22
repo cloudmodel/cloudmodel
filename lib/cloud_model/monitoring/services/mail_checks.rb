@@ -41,6 +41,11 @@ module CloudModel
               name: 'Delivery probe', message: 'The mail the guest sends to itself has not arrived for a while', unit: 's'
           end
 
+          if (reports = data['reports'])
+            # servers that could not deliver to us over TLS as our policy asks: mail may be held back
+            do_check_value :tls_failed, reports['tls_failed'], { warning: 0 }, name: 'Deliveries to us that failed over TLS (7 days)'
+          end
+
           if (reputation = data['reputation'])
             do_check :reverse_dns, 'Sending address has the name of the server', { warning: !reputation['confirmed'] },
               message: "The sending address resolves to #{reputation['reverse_name'].presence || 'no name'}, not to the name the server greets with (or that name does not lead back): receivers refuse or distrust such mail",
@@ -66,7 +71,7 @@ module CloudModel
         def sample_metrics
           return {} unless data.is_a? Hash
 
-          flatten_numeric data.slice('queue', 'filter', 'signatures_age', 'certificate_days', 'probe_age')
+          flatten_numeric data.slice('queue', 'filter', 'signatures_age', 'certificate_days', 'probe_age', 'reports')
         end
       end
     end

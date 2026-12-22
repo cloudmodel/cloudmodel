@@ -60,6 +60,12 @@ describe CloudModel::Monitoring::Services::MailChecks do
       expect(subject).to have_received(:do_check_value).with(:probe_age, 700, { warning: 1800, critical: 3600 }, hash_including(name: 'Delivery probe'))
     end
 
+    it 'should warn when servers could not deliver to us over TLS' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'reports' => { 'tls_failed' => 2, 'dmarc_failed' => 7 })
+      subject.check
+      expect(subject).to have_received(:do_check_value).with(:tls_failed, 2, { warning: 0 }, name: 'Deliveries to us that failed over TLS (7 days)')
+    end
+
     it 'should take a probe that never arrived for one that is long overdue' do
       allow(subject).to receive(:data).and_return(healthy: true, 'probe_age' => -1)
       subject.check

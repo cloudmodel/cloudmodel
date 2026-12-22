@@ -41,6 +41,7 @@ module CloudModel
         [ -n "$end" ] && echo "certificate_days=$(( ( $(date -d "$end" +%s) - now ) / 86400 ))"
         [ -e "$PROBE/received" ] && echo "probe_age=$(( now - $(stat -c %Y "$PROBE/received") ))"
         [ -d "$PROBE" ] && [ ! -e "$PROBE/received" ] && echo "probe_age=-1"
+        [ -x "$REPORTS" ] && "$REPORTS" summary 2>/dev/null
         exit 0
       SH
 
@@ -85,7 +86,7 @@ module CloudModel
       # What the guest says about its mail: see {STATUS_SCRIPT}.
       # @return [Hash] empty when the guest cannot be asked
       def guest_status
-        script = "UNITS=#{units.join(' ').shellescape}; CERT=#{self.class::CERT_PATH}; PROBE=#{PROBE_DIR}\n#{STATUS_SCRIPT}"
+        script = "UNITS=#{units.join(' ').shellescape}; CERT=#{self.class::CERT_PATH}; PROBE=#{PROBE_DIR}; REPORTS=#{self.class::REPORTS_SCRIPT}\n#{STATUS_SCRIPT}"
         success, out = guest.exec "sh -c #{script.shellescape}"
         return {} unless success
 
@@ -103,6 +104,9 @@ module CloudModel
         status['signatures_age'] = values['signatures_age'].to_i if spam_filter && virus_scan && values.key?('signatures_age')
         status['certificate_days'] = values['certificate_days'].to_i if values.key?('certificate_days')
         status['probe_age'] = values['probe_age'].to_i if values.key?('probe_age')
+        if delivery_reports && values.key?('dmarc_reports')
+          status['reports'] = %w[dmarc_reports dmarc_messages dmarc_failed tls_reports tls_sessions tls_failed].to_h { |key| [key, values[key].to_i] }
+        end
         status
       rescue StandardError
         {}

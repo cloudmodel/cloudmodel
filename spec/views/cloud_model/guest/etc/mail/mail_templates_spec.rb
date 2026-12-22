@@ -277,6 +277,21 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the reports of other servers' do
+    it 'lead the report addresses of every domain to the script, after the aliases' do
+      table = render_template('postfix/virtual')
+      expect(table).to include "info@example.com ada@example.com, grace@example.org\n"
+      %w[dmarc-reports@example.com tls-reports@example.com dmarc-reports@example.org tls-reports@example.org].each do |address|
+        expect(table).to include "#{address} mail-reports@localhost\n"
+      end
+    end
+
+    it 'have no addresses when the guest counts none' do
+      model.delivery_reports = false
+      expect(render_template('postfix/virtual')).not_to include 'mail-reports'
+    end
+  end
+
   describe 'the delivery probe' do
     it 'sends a mail to a local address and notes its arrival, reading nothing' do
       render template: 'cloud_model/guest/usr/local/sbin/mail-probe', locals: { guest: guest, model: model }

@@ -1,0 +1,278 @@
+#!/usr/bin/python3
+# Written by the deploy. Counts what other mail servers report about the
+# mail of our domains: DMARC aggregate reports (who sent mail under a
+# domain, and whether it passed) and TLS reports (whether servers could
+# deliver to us over TLS as our policy asks).
+#
+#   mail-reports receive   a report mail on standard input (Postfix pipes
+#                          the report addresses here, as nobody)
+#   mail-reports summary   sums of the last 7 days as key=value lines
+#   mail-reports json      the days kept, for whoever shows them
+#
+# Anybody can send a mail to the report addresses, so nothing here is
+# proof: the numbers are for reading, and a report that does not name one
+# of our domains is dropped. Only sums are kept, per domain and day, with
+# the sending addresses of DMARC reports (servers, not people), for
+# `keep_days` days. Nothing of a report's mail is logged.
+import datetime
+import email
+import email.policy
+import fcntl
+import gzip
+import hashlib
+import io
+import ipaddress
+import json
+import os
+import sys
+import xml.etree.ElementTree as ElementTree
+import zipfile
+
+CONFIG = '<%= CloudModel::Services::Mail::REPORTS_CONFIG %>'
+MAX_MAIL = 20 * 2 ** 20
+MAX_DOCUMENT = 40 * 2 ** 20
+MAX_DOCUMENTS = 5
+MAX_COUNT = 10 ** 8
+MAX_SOURCES = 50
+MAX_SEEN = 500
+
+
+def documents(message):
+    """The reports a mail carries: plain, zipped or gzipped."""
+    found = 0
+    for part in message.walk():
+        if part.is_multipart() or found >= MAX_DOCUMENTS:
+            continue
+        name = (part.get_filename() or '').lower()
+        kind = part.get_content_type()
+        data = part.get_payload(decode=True) or b''
+        try:
+            if name.endswith('.zip') or kind in ('application/zip', 'application/x-zip-compressed'):
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    for info in archive.infolist()[:MAX_DOCUMENTS]:
+                        with archive.open(info) as member:
+                            document = member.read(MAX_DOCUMENT + 1)
+                        if len(document) <= MAX_DOCUMENT:
+                            found += 1
+                            yield document
+            elif name.endswith('.gz') or kind in ('application/gzip', 'application/x-gzip', 'application/tlsrpt+gzip'):
+                document = gzip.GzipFile(fileobj=io.BytesIO(data)).read(MAX_DOCUMENT + 1)
+                if len(document) <= MAX_DOCUMENT:
+                    found += 1
+                    yield document
+            elif name.endswith(('.xml', '.json')) or kind in ('text/xml', 'application/xml', 'application/json', 'application/tlsrpt+json'):
+                found += 1
+                yield data
+        except (OSError, EOFError, zipfile.BadZipFile, ValueError):
+            continue
+
+
+def count(value):
+    number = int(str(value).strip())
+    if number < 0 or number > MAX_COUNT:
+        raise ValueError('count out of range')
+    return number
+
+
+def day_of(seconds):
+    return datetime.datetime.fromtimestamp(int(seconds), datetime.timezone.utc).strftime('%Y-%m-%d')
+
+
+def text(node, path):
+    found = node.find(path)
+    return (found.text or '').strip() if found is not None else ''
+
+
+def read_dmarc(document, domains):
+    """(domain, day, report id, rows) of a DMARC aggregate report, or None."""
+    if b'<!DOCTYPE' in document or b'<!ENTITY' in document:
+        return None
+    try:
+        root = ElementTree.fromstring(document)
+    except ElementTree.ParseError:
+        return None
+    for node in root.iter():
+        node.tag = node.tag.split('}', 1)[-1]
+    if root.tag != 'feedback':
+        return None
+    domain = text(root, 'policy_published/domain').lower().rstrip('.')
+    if domain not in domains:
+        return None
+    try:
+        day = day_of(text(root, 'report_metadata/date_range/end'))
+        rows = []
+        for record in root.iter('record'):
+            source = str(ipaddress.ip_address(text(record, 'row/source_ip')))
+            passed = 'pass' in (text(record, 'row/policy_evaluated/dkim').lower(), text(record, 'row/policy_evaluated/spf').lower())
+            rows.append((source, count(text(record, 'row/count')), passed))
+    except (ValueError, OverflowError, OSError):
+        return None
+    report = text(root, 'report_metadata/org_name') + '/' + text(root, 'report_metadata/report_id')
+    return domain, day, report, rows
+
+
+def read_tls(document, domains):
+    """[(domain, day, report id, sessions, failed, {type: failed})] of a TLS report."""
+    try:
+        data = json.loads(document)
+        if not isinstance(data, dict) or 'policies' not in data:
+            return []
+        end = datetime.datetime.fromisoformat(str(data['date-range']['end-datetime']).replace('Z', '+00:00'))
+        day = end.astimezone(datetime.timezone.utc).strftime('%Y-%m-%d')
+        report = str(data.get('organization-name', '')) + '/' + str(data.get('report-id', ''))
+        found = []
+        for policy in data['policies'][:50]:
+            domain = str(policy['policy']['policy-domain']).lower().rstrip('.')
+            if domain not in domains:
+                continue
+            summary = policy.get('summary', {})
+            failures = {}
+            for detail in (policy.get('failure-details') or [])[:50]:
+                kind = ''.join(c for c in str(detail.get('result-type', 'unknown')) if c.isalnum() or c in '-_')[:40] or 'unknown'
+                failures[kind] = failures.get(kind, 0) + count(detail.get('failed-session-count', 0))
+            found.append((domain, day, report, count(summary.get('total-successful-session-count', 0)),
+                          count(summary.get('total-failure-session-count', 0)), failures))
+        return found
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return []
+
+
+def day_file(config, kind, domain, day):
+    return os.path.join(config['dir'], kind, domain, day + '.json')
+
+
+def update(config, kind, domain, day, report, change):
+    """Adds a report to the sums of its day, once."""
+    path = day_file(config, kind, domain, day)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(os.path.join(config['dir'], 'lock'), 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path) as handle:
+                sums = json.load(handle)
+        except (OSError, ValueError):
+            sums = {}
+        seen = sums.setdefault('seen', [])
+        mark = hashlib.sha256(report.encode('utf-8', 'replace')).hexdigest()[:16]
+        if mark in seen or len(seen) >= MAX_SEEN:
+            return
+        seen.append(mark)
+        sums['reports'] = sums.get('reports', 0) + 1
+        change(sums)
+        with open(path + '.new', 'w') as handle:
+            json.dump(sums, handle)
+        os.replace(path + '.new', path)
+
+
+def add_dmarc(config, domain, day, report, rows):
+    def change(sums):
+        sources = sums.setdefault('sources', {})
+        for source, number, passed in rows:
+            key = 'passed' if passed else 'failed'
+            sums['messages'] = sums.get('messages', 0) + number
+            sums[key] = sums.get(key, 0) + number
+            entry = sources.setdefault(source, {'passed': 0, 'failed': 0})
+            entry[key] += number
+        # the sources that fail most are the ones somebody has to look at
+        kept = sorted(sources.items(), key=lambda item: (-item[1]['failed'], -item[1]['passed']))[:MAX_SOURCES]
+        sums['sources'] = dict(kept)
+    update(config, 'dmarc', domain, day, report, change)
+
+
+def add_tls(config, domain, day, report, sessions, failed, failures):
+    def change(sums):
+        sums['sessions'] = sums.get('sessions', 0) + sessions + failed
+        sums['failed'] = sums.get('failed', 0) + failed
+        kinds = sums.setdefault('failures', {})
+        for kind, number in failures.items():
+            kinds[kind] = kinds.get(kind, 0) + number
+    update(config, 'tls', domain, day, report, change)
+
+
+def days(config, kind, since):
+    """{domain: {day: sums}} of the days from `since` on."""
+    found = {}
+    root = os.path.join(config['dir'], kind)
+    for domain in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        for name in sorted(os.listdir(os.path.join(root, domain))):
+            day = name[:-5]
+            if not name.endswith('.json') or day < since:
+                continue
+            try:
+                with open(os.path.join(root, domain, name)) as handle:
+                    sums = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            sums.pop('seen', None)
+            found.setdefault(domain, {})[day] = sums
+    return found
+
+
+def prune(config):
+    limit = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=config['keep_days'])).strftime('%Y-%m-%d')
+    for kind in ('dmarc', 'tls'):
+        root = os.path.join(config['dir'], kind)
+        for domain in os.listdir(root) if os.path.isdir(root) else []:
+            for name in os.listdir(os.path.join(root, domain)):
+                if name.endswith('.json') and name[:-5] < limit:
+                    os.unlink(os.path.join(root, domain, name))
+
+
+def receive(config):
+    raw = sys.stdin.buffer.read(MAX_MAIL + 1)
+    if len(raw) > MAX_MAIL:
+        return
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    domains = set(config['domains'])
+    for document in documents(message):
+        report = read_dmarc(document, domains)
+        if report:
+            add_dmarc(config, *report)
+            continue
+        for found in read_tls(document, domains):
+            add_tls(config, *found)
+    prune(config)
+
+
+def since(number):
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=number)).strftime('%Y-%m-%d')
+
+
+def summary(config):
+    totals = {'dmarc_reports': 0, 'dmarc_messages': 0, 'dmarc_failed': 0, 'tls_reports': 0, 'tls_sessions': 0, 'tls_failed': 0}
+    for domain in days(config, 'dmarc', since(7)).values():
+        for sums in domain.values():
+            totals['dmarc_reports'] += sums.get('reports', 0)
+            totals['dmarc_messages'] += sums.get('messages', 0)
+            totals['dmarc_failed'] += sums.get('failed', 0)
+    for domain in days(config, 'tls', since(7)).values():
+        for sums in domain.values():
+            totals['tls_reports'] += sums.get('reports', 0)
+            totals['tls_sessions'] += sums.get('sessions', 0)
+            totals['tls_failed'] += sums.get('failed', 0)
+    for key, value in totals.items():
+        print('%s=%d' % (key, value))
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else ''
+    with open(CONFIG) as handle:
+        config = json.load(handle)
+    if command == 'receive':
+        try:
+            receive(config)
+        except Exception as error:  # a report nobody can read is no reason to bounce it
+            print('mail-reports: %s' % type(error).__name__, file=sys.stderr)
+        return 0
+    if command == 'summary':
+        summary(config)
+        return 0
+    if command == 'json':
+        json.dump({'dmarc': days(config, 'dmarc', since(config['keep_days'])), 'tls': days(config, 'tls', since(config['keep_days']))}, sys.stdout)
+        return 0
+    print('usage: mail-reports receive|summary|json', file=sys.stderr)
+    return 64
+
+
+if __name__ == '__main__':
+    sys.exit(main())

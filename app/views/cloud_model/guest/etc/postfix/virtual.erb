@@ -2,3 +2,6 @@
 <% model.alias_targets.each do |address, targets| -%>
 <%= address %> <%= targets.join(', ') %>
 <% end -%>
+<% model.report_addresses.each do |address| -%>
+<%= address %> <%= CloudModel::Services::Mail::REPORTS_ALIAS %>@localhost
+<% end -%>
