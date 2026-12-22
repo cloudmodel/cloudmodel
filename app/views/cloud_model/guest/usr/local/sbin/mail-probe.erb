@@ -1,0 +1,21 @@
+#!/bin/sh
+# Written by the deploy. A mail the guest sends to itself, to see that mail
+# still gets through: taken, passed by the filter, queued and delivered.
+# `send` (a timer) hands it in; Postfix delivers it to `received` through
+# the alias of that address, which notes the time. The monitoring reads how
+# long ago that was. The mail goes to no mailbox.
+dir=<%= CloudModel::Services::MailMonitoring::PROBE_DIR %>
+case "$1" in
+  send)
+    printf 'From: <%= CloudModel::Services::MailMonitoring::PROBE_ADDRESS %>\nTo: <%= CloudModel::Services::MailMonitoring::PROBE_ADDRESS %>\nSubject: delivery probe\n\nprobe\n' |
+      /usr/sbin/sendmail -i -f <%= CloudModel::Services::MailMonitoring::PROBE_ADDRESS %> <%= CloudModel::Services::MailMonitoring::PROBE_ADDRESS %>
+    ;;
+  received)
+    cat >/dev/null
+    touch "$dir/received"
+    ;;
+  *)
+    echo "usage: $0 send|received" >&2
+    exit 64
+    ;;
+esac

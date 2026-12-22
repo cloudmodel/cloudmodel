@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Mail service is watched beyond its ports**: the monitoring asks the
+  guest for its queue, the units of the service, whether the filter
+  answers (mail passes unchecked when it does not), the age of the virus
+  signatures and the days its certificate is still good, and records the
+  counters as metrics. The guest sends itself a mail every ten minutes
+  (`mail-probe`, to a local address, into no mailbox); one that stops
+  arriving is an issue. Once a day the address the server sends from is
+  looked up the way a receiver does: whether it has the name of the server
+  and whether a block list names it (`config.mail_blocklists`).
 - **Mail service limits how much a login sends** (`send_limit`, 500
   recipients an hour by default, 0 for none): what goes beyond is turned
   away for the moment, so that a login in the wrong hands cannot send

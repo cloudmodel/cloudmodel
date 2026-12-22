@@ -1,0 +1,8 @@
+# Written by the deploy.
+[Unit]
+Description=Send the mail the monitoring watches for
+After=postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=<%= CloudModel::Services::MailMonitoring::PROBE_SCRIPT %> send

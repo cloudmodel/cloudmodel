@@ -268,6 +268,20 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the delivery probe' do
+    it 'sends a mail to a local address and notes its arrival, reading nothing' do
+      render template: 'cloud_model/guest/usr/local/sbin/mail-probe', locals: { guest: guest, model: model }
+      expect(rendered).to include '/usr/sbin/sendmail -i -f mail-probe@localhost mail-probe@localhost'
+      expect(rendered).to match(%r{received\)\n    cat >/dev/null\n    touch "\$dir/received"})
+      expect(rendered).to include "dir=/var/spool/mail-probe\n"
+    end
+
+    it 'runs by a timer every ten minutes' do
+      expect(render_template('systemd/system/mail-probe_timer')).to include "OnUnitActiveSec=10min\n"
+      expect(render_template('systemd/system/mail-probe_service')).to include "ExecStart=/usr/local/sbin/mail-probe send\n"
+    end
+  end
+
   describe 'the send limit' do
     it 'lets a login send to so many recipients within an hour' do
       model.send_limit = 200

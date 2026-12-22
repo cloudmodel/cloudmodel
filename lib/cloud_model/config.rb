@@ -78,6 +78,7 @@ module CloudModel
     attr_writer :backup_hosts, :monitoring_notifiers
     attr_writer :monitoring_sample_retention
     attr_writer :access_probe_retention
+    attr_writer :mail_blocklists
     # Prefix for the ZFS backup snapshots (`<dataset>@<prefix><timestamp>`).
     # The pruner and incremental-base lookup key on it, so an app that already
     # has snapshots under a different prefix must set it to that value.
@@ -365,6 +366,14 @@ module CloudModel
     # @return [ActiveSupport::Duration]
     def access_probe_retention
       @access_probe_retention || 14.days
+    end
+
+    # Block lists the monitoring looks a mail server's sending address up
+    # in. Lists that answer whoever asks; one that refuses the asker (a
+    # public resolver) counts as no answer.
+    # @return [Array<String>]
+    def mail_blocklists
+      @mail_blocklists || %w[zen.spamhaus.org bl.spamcop.net psbl.surriel.com bl.mailspike.net]
     end
   end
 end

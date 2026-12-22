@@ -1,0 +1,10 @@
+# Written by the deploy.
+[Unit]
+Description=Send the mail the monitoring watches for, every <%= CloudModel::Services::MailMonitoring::PROBE_INTERVAL %> minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=<%= CloudModel::Services::MailMonitoring::PROBE_INTERVAL %>min
+
+[Install]
+WantedBy=timers.target

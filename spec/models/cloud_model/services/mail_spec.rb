@@ -574,7 +574,10 @@ describe CloudModel::Services::Mail do
   end
 
   describe 'service_status' do
-    before { allow(guest).to receive(:private_address).and_return '10.42.0.7' }
+    before do
+      allow(guest).to receive(:private_address).and_return '10.42.0.7'
+      allow(guest).to receive(:exec).and_return [false, '']
+    end
 
     it 'should be healthy when both ports answer' do
       allow(subject).to receive(:monitoring_tcp_open?).and_return true
@@ -585,10 +588,160 @@ describe CloudModel::Services::Mail do
     it 'should name the port that does not answer' do
       allow(subject).to receive(:monitoring_tcp_open?).with('10.42.0.7', 993).and_return true
       allow(subject).to receive(:monitoring_tcp_open?).with('10.42.0.7', 25).and_return false
+      expect(guest).not_to receive(:exec)
       status = subject.service_status
       expect(status).to include(key: :not_reachable, severity: :critical)
       expect(status[:error]).to eq 'No answer on smtp (25)'
       expect(subject.ready?).to eq false
+    end
+
+    it 'should add what the guest says about its mail and what was found about its address' do
+      allow(subject).to receive(:monitoring_tcp_open?).and_return true
+      allow(subject).to receive(:guest_status).and_return('queue' => { 'size' => 2 })
+      subject.reputation = { 'confirmed' => true, 'listed' => [] }
+      expect(subject.service_status).to eq(healthy: true, 'queue' => { 'size' => 2 }, 'reputation' => { 'confirmed' => true, 'listed' => [] })
+    end
+  end
+
+  describe 'units' do
+    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd fail2ban] }
+
+    it 'should leave fail2ban out without the login ban' do
+      subject.login_ban = false
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd]
+    end
+
+    it 'should be the two daemons alone without the filter' do
+      subject.spam_filter = false
+      expect(subject.units).to eq %w[dovecot postfix fail2ban]
+    end
+
+    it 'should add ClamAV and its updater with the virus scan' do
+      subject.virus_scan = true
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon fail2ban]
+    end
+  end
+
+  describe 'guest_status' do
+    let(:answer) do
+      <<~OUT
+        queue=7
+        queue_deferred=5
+        queue_oldest=3600
+        unit_dovecot=active
+        unit_postfix=active
+        unit_redis-server=active
+        unit_rspamd=failed
+        unit_fail2ban=active
+        filter=0
+        filter_scanned=120
+        filter_learned=4
+        signatures_age=90000
+        certificate_days=41
+        probe_age=540
+      OUT
+    end
+
+    it 'should ask the guest with one command that names the units and reads no mail' do
+      expect(guest).to receive(:exec) do |command|
+        expect(command).to start_with 'sh -c '
+        script = Shellwords.split(command).last
+        expect(script).to start_with "UNITS=dovecot\\ postfix\\ redis-server\\ rspamd\\ fail2ban; CERT=/etc/mail/tls/mail.crt; PROBE=/var/spool/mail-probe\n"
+        expect(script).not_to match(/vmail|doveadm|postcat/)
+        [true, answer]
+      end
+      subject.guest_status
+    end
+
+    it 'should read queue, units, filter, certificate and the delivery probe' do
+      allow(guest).to receive(:exec).and_return [true, answer]
+      expect(subject.guest_status).to eq(
+        'queue' => { 'size' => 7, 'deferred' => 5, 'oldest' => 3600 },
+        'units_down' => %w[rspamd],
+        'filter' => { 'up' => false, 'scanned' => 120, 'learned' => 4 },
+        'certificate_days' => 41,
+        'probe_age' => 540
+      )
+    end
+
+    it 'should read the age of the signatures with the virus scan only' do
+      subject.virus_scan = true
+      allow(guest).to receive(:exec).and_return [true, answer]
+      status = subject.guest_status
+      expect(status['signatures_age']).to eq 90_000
+      expect(status['units_down']).to eq %w[rspamd clamav-freshclam clamav-daemon]
+    end
+
+    it 'should say nothing of the filter without it' do
+      subject.spam_filter = false
+      allow(guest).to receive(:exec).and_return [true, answer]
+      expect(subject.guest_status.keys).not_to include 'filter'
+    end
+
+    it 'should be empty when the guest cannot be asked' do
+      allow(guest).to receive(:exec).and_return [false, 'no such container']
+      expect(subject.guest_status).to eq({})
+      allow(guest).to receive(:exec).and_raise 'ssh gone'
+      expect(subject.guest_status).to eq({})
+    end
+  end
+
+  describe 'the name and the block lists of the sending address' do
+    let(:resolver) { double 'resolver' }
+
+    before do
+      allow(guest).to receive(:external_address).and_return '203.0.113.7'
+      allow(resolver).to receive(:getaddresses).and_return []
+      allow(subject).to receive(:set) { |values| subject.assign_attributes values }
+    end
+
+    it { expect(subject).to have_field(:reputation_checked_at).of_type(Time) }
+    it { expect(subject).to have_field(:reputation).of_type(Hash).with_default_value_of({}) }
+    it { expect(CloudModel.config.mail_blocklists).to include 'zen.spamhaus.org' }
+
+    it 'should have no sending address behind a relay host or without an external address' do
+      expect(subject.sending_address).to eq '203.0.113.7'
+      subject.relay_host = 'smtp.example.net'
+      expect(subject.sending_address).to eq nil
+      expect(subject.reputation_due?).to eq false
+      subject.relay_host = nil
+      allow(guest).to receive(:external_address).and_return nil
+      expect(subject.sending_address).to eq nil
+    end
+
+    it 'should be due once a day' do
+      now = Time.utc(2026, 12, 22, 12)
+      expect(subject.reputation_due?(now: now)).to eq true
+      subject.reputation_checked_at = now - 23.hours
+      expect(subject.reputation_due?(now: now)).to eq false
+      subject.reputation_checked_at = now - 24.hours
+      expect(subject.reputation_due?(now: now)).to eq true
+    end
+
+    it 'should find the address confirmed when its name is the name of the server and leads back' do
+      now = Time.utc(2026, 12, 22, 12)
+      allow(resolver).to receive(:getnames).with('203.0.113.7').and_return [Resolv::DNS::Name.create('Mail.Example.com.')]
+      allow(resolver).to receive(:getaddresses).with('mail.example.com').and_return [Resolv::IPv4.create('203.0.113.7')]
+      expect(subject.check_reputation!(now: now, resolver: resolver)).to eq('reverse_name' => 'mail.example.com', 'confirmed' => true, 'listed' => [])
+      expect(subject.reputation_checked_at).to eq now
+      expect(subject.reputation).to eq('reverse_name' => 'mail.example.com', 'confirmed' => true, 'listed' => [])
+    end
+
+    it 'should not find it confirmed under another name, without a name, or when the name leads elsewhere' do
+      allow(resolver).to receive(:getnames).and_return [Resolv::DNS::Name.create('static.203.0.113.7.provider.example.')]
+      expect(subject.check_reputation!(resolver: resolver)).to include('reverse_name' => 'static.203.0.113.7.provider.example', 'confirmed' => false)
+      allow(resolver).to receive(:getnames).and_return []
+      expect(subject.check_reputation!(resolver: resolver)).to include('reverse_name' => nil, 'confirmed' => false)
+      allow(resolver).to receive(:getnames).and_return [Resolv::DNS::Name.create('mail.example.com.')]
+      allow(resolver).to receive(:getaddresses).with('mail.example.com').and_return [Resolv::IPv4.create('203.0.113.8')]
+      expect(subject.check_reputation!(resolver: resolver)).to include('confirmed' => false)
+    end
+
+    it 'should name the block lists that list the address, and take a refusal of the asker for no answer' do
+      allow(resolver).to receive(:getnames).and_return []
+      allow(resolver).to receive(:getaddresses).with('7.113.0.203.bl.spamcop.net').and_return [Resolv::IPv4.create('127.0.0.2')]
+      allow(resolver).to receive(:getaddresses).with('7.113.0.203.zen.spamhaus.org').and_return [Resolv::IPv4.create('127.255.255.254')]
+      expect(subject.check_reputation!(resolver: resolver)['listed']).to eq %w[bl.spamcop.net]
     end
   end
 

@@ -58,6 +58,7 @@ module CloudModel
     # one of {OS_VERSIONS}.
     class Mail < Base
       include CloudModel::Mixins::AcceptSizeStrings
+      include CloudModel::Services::MailMonitoring
 
       # @!attribute [rw] hostname
       #   @return [String, nil] name the server greets with and its
@@ -669,17 +670,6 @@ module CloudModel
 
       def ready?
         monitoring_tcp_open?(guest.private_address, IMAPS_PORT) && monitoring_tcp_open?(guest.private_address, SMTP_PORT)
-      end
-
-      # Both daemons are probed from where the monitoring runs: the IMAP and
-      # the SMTP port answer or they do not.
-      def service_status
-        closed = { imap: IMAPS_PORT, smtp: SMTP_PORT }.reject { |_, port| monitoring_tcp_open?(guest.private_address, port) }
-        return { healthy: true } if closed.empty?
-
-        { key: :not_reachable, error: "No answer on #{closed.map { |name, port| "#{name} (#{port})" }.join(' and ')}", severity: :critical }
-      rescue Exception => e
-        { key: :not_reachable, error: "#{e.class}\n\n#{e}", severity: :critical }
       end
 
       # Puts a renewed certificate in place and has both daemons read it.

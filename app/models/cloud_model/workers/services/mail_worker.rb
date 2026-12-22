@@ -47,7 +47,8 @@ module CloudModel
             render_to_guest "/cloud_model/guest/etc/postfix/#{table}", "/etc/postfix/#{table}", 0644, locals
           end
           # local mail (cron, bounces to root) needs the alias table; the package makes none when installed unconfigured
-          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", "Failed to compile the Postfix tables"
+          chroot! @guest.deploy_path, "cd /etc/postfix && postmap #{TABLES.join(' ')} && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && #{probe_alias_command} && newaliases", "Failed to compile the Postfix tables"
+          write_probe
           # makes the queue directories: Dovecot puts its sockets for Postfix
           # into one of them and starts before Postfix has run once
           chroot! @guest.deploy_path, "postfix check", "Postfix does not accept its configuration"
@@ -69,6 +70,7 @@ module CloudModel
           # starts and come with their own owner: set it on every boot
           volumes = "d #{dir} 0750 #{user} #{user} -\n"
           volumes << "d #{CloudModel::Services::Mail::FILTER_DATA_DIR} 0750 redis redis -\n" if @model.spam_filter
+          volumes << "d #{CloudModel::Services::MailMonitoring::PROBE_DIR} 0755 nobody nogroup -\n"
           upload_to_guest volumes, "/etc/tmpfiles.d/mail.conf", "0644"
         end
 
@@ -77,6 +79,8 @@ module CloudModel
           units.each do |unit|
             @host.exec "ln -sf /lib/systemd/system/#{unit}.service #{@guest.deploy_path.shellescape}/etc/systemd/system/multi-user.target.wants/"
           end
+          chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants && " \
+            "ln -sf /etc/systemd/system/mail-probe.timer /etc/systemd/system/timers.target.wants/", "Failed to enable the timer of the delivery probe"
           if @model.deferred_mail
             chroot! @guest.deploy_path, "mkdir -p /etc/systemd/system/timers.target.wants && " \
               "ln -sf /etc/systemd/system/mail-due.timer /etc/systemd/system/timers.target.wants/", "Failed to enable the timer for mail that is due"
@@ -92,18 +96,33 @@ module CloudModel
           end
         end
 
-        # The systemd units of the service. ClamAV starts with the signatures
-        # its component put into the template.
-        # @return [Array<String>]
+        # @return [Array<String>] the systemd units of the service
         def units
-          list = %w[dovecot postfix]
-          list += %w[redis-server rspamd] if @model.spam_filter
-          list += %w[clamav-freshclam clamav-daemon] if @model.spam_filter && @model.virus_scan
-          list << 'fail2ban' if @model.login_ban
-          list
+          @model.units
         end
 
         private
+
+        # The mail the guest sends to itself for the monitoring: the program,
+        # its timer, and the directory the arrival is noted in. Postfix runs
+        # what an alias pipes to as nobody.
+        def write_probe
+          monitoring = CloudModel::Services::MailMonitoring
+          locals = { guest: @guest, model: @model }
+          render_to_guest "/cloud_model/guest/usr/local/sbin/mail-probe", monitoring::PROBE_SCRIPT, 0755, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-probe.service", "/etc/systemd/system/mail-probe.service", 0644, locals
+          render_to_guest "/cloud_model/guest/etc/systemd/system/mail-probe.timer", "/etc/systemd/system/mail-probe.timer", 0644, locals
+          chroot! @guest.deploy_path, "mkdir -p #{monitoring::PROBE_DIR} && chown nobody:nogroup #{monitoring::PROBE_DIR}", "Failed to make the directory of the delivery probe"
+        end
+
+        # @return [String] puts the alias of the delivery probe into the
+        #   alias table, once
+        def probe_alias_command
+          monitoring = CloudModel::Services::MailMonitoring
+          name = monitoring::PROBE_ADDRESS.split('@').first
+          line = %(#{name}: "|#{monitoring::PROBE_SCRIPT} received")
+          "(grep -q '^#{name}:' /etc/aliases || echo #{line.shellescape} >> /etc/aliases)"
+        end
 
         # Mailboxes, addresses and aliases from a directory: the fixed lists
         # as just rendered are kept as the base, the script adds what the

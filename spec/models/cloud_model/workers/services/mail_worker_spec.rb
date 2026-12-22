@@ -87,18 +87,27 @@ describe CloudModel::Workers::Services::MailWorker do
       %w[main.cf master.cf vmailbox virtual sender_login].each do |file|
         expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/postfix/#{file}", "/etc/postfix/#{file}", 0644, locals)
       end
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", anything)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && newaliases", anything)
       subject.write_config
     end
 
     it 'should let Postfix check its configuration, which makes the queue directories Dovecot needs' do
-      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && newaliases", anything).ordered
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "cd /etc/postfix && postmap vmailbox virtual sender_login && (test -e /etc/aliases || echo 'postmaster: root' > /etc/aliases) && (grep -q '^mail-probe:' /etc/aliases || echo mail-probe:\\ \\\"\\|/usr/local/sbin/mail-probe\\ received\\\" >> /etc/aliases) && newaliases", anything).ordered
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'postfix check', anything).ordered
       subject.write_config
     end
 
+    it 'should install the mail the guest sends to itself for the monitoring, with its timer and the place its arrival is noted' do
+      locals = { guest: guest, model: model }
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/usr/local/sbin/mail-probe', '/usr/local/sbin/mail-probe', 0755, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-probe.service', '/etc/systemd/system/mail-probe.service', 0644, locals)
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/mail-probe.timer', '/etc/systemd/system/mail-probe.timer', 0644, locals)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/spool/mail-probe && chown nobody:nogroup /var/spool/mail-probe', anything)
+      subject.write_config
+    end
+
     it 'should hand the mailbox directory to its user on every boot, for a volume mounted over it' do
-      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
       subject.write_config
     end
 
@@ -132,7 +141,7 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should hand the directory of what the filter learned to its Redis on every boot' do
       model.spam_filter = true
       model.dkim_keys = { 'example%2Ecom' => 'KEY' }
-      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+      expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
       subject.write_config
     end
 
@@ -308,6 +317,7 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should enable the timer that clears them' do
       model.folder_retention = true
       allow(host).to receive(:exec)
+      allow(subject).to receive(:chroot!)
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{ln -sf /etc/systemd/system/mail-retention.timer /etc/systemd/system/timers.target.wants/}, anything)
       subject.auto_start
     end
@@ -317,33 +327,32 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should enable the timer for mail that is due' do
       model.deferred_mail = true
       allow(host).to receive(:exec)
+      allow(subject).to receive(:chroot!)
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{ln -sf /etc/systemd/system/mail-due.timer /etc/systemd/system/timers.target.wants/}, anything)
       subject.auto_start
     end
   end
 
   describe 'units' do
-    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd fail2ban] }
-
-    it 'should leave fail2ban out without the login ban' do
-      model.login_ban = false
-      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd]
-    end
-
-    it 'should be the two daemons alone without the filter' do
-      model.spam_filter = false
-      expect(subject.units).to eq %w[dovecot postfix fail2ban]
-    end
-
-    it 'should add ClamAV and its updater with the virus scan' do
+    it 'should be the units of the service' do
       model.virus_scan = true
-      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon fail2ban]
+      expect(subject.units).to eq model.units
+    end
+  end
+
+  describe 'auto_start with the delivery probe' do
+    it 'should enable its timer' do
+      allow(host).to receive(:exec)
+      allow(subject).to receive(:comment_sub_step)
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', %r{ln -sf /etc/systemd/system/mail-probe.timer /etc/systemd/system/timers.target.wants/}, anything)
+      subject.auto_start
     end
   end
 
   describe 'auto_start' do
     it 'should enable every unit of the service' do
       allow(subject).to receive(:comment_sub_step)
+      allow(subject).to receive(:chroot!)
       %w[dovecot postfix redis-server rspamd fail2ban].each do |unit|
         expect(host).to receive(:exec).with("ln -sf /lib/systemd/system/#{unit}.service /var/lib/lxc/test/rootfs/etc/systemd/system/multi-user.target.wants/")
       end
