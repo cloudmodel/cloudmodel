@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Virus signatures of the mail service may live on a data volume**
+  (`/var/lib/clamav`): a deploy then keeps the signatures the updater
+  fetched instead of starting with those of the template. A volume that
+  comes empty gets the signatures of the template before the scanner
+  starts (`clamav-seed.service`), and its owner is set on every boot.
 - **Mail service is watched beyond its ports**: the monitoring asks the
   guest for its queue, the units of the service, whether the filter
   answers (mail passes unchecked when it does not), the age of the virus

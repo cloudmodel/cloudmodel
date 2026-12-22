@@ -272,6 +272,21 @@ describe CloudModel::Workers::Services::MailWorker do
         subject.write_config
       end
 
+      it 'should keep the signatures of the template for a signature volume that comes empty, and hand the volume to the scanner on every boot' do
+        model.virus_scan = true
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'rm -rf /var/lib/clamav.seed && cp -al /var/lib/clamav /var/lib/clamav.seed', anything)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/systemd/system/clamav-seed.service', '/etc/systemd/system/clamav-seed.service', 0644, { guest: guest, model: model })
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'ln -sf /etc/systemd/system/clamav-seed.service /etc/systemd/system/multi-user.target.wants/', anything)
+        expect(subject).to receive(:upload_to_guest).with("d /var/vmail 0750 vmail vmail -\nd /var/lib/redis 0750 redis redis -\nd /var/lib/clamav 0755 clamav clamav -\nd /var/spool/mail-probe 0755 nobody nogroup -\n", '/etc/tmpfiles.d/mail.conf', '0644')
+        subject.write_config
+      end
+
+      it 'should not touch the signatures without the virus scan' do
+        expect(subject).not_to receive(:chroot!).with(anything, /clamav/, anything)
+        expect(subject).not_to receive(:render_to_guest).with(/clamav-seed/, any_args)
+        subject.write_config
+      end
+
       it 'should render and compile the junk rule' do
         expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/sieve/spam.sieve', '/etc/dovecot/sieve/spam.sieve', 0644, anything)
         expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'sievec /etc/dovecot/sieve/spam.sieve', anything)

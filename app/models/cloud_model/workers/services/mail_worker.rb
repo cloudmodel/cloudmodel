@@ -70,6 +70,7 @@ module CloudModel
           # starts and come with their own owner: set it on every boot
           volumes = "d #{dir} 0750 #{user} #{user} -\n"
           volumes << "d #{CloudModel::Services::Mail::FILTER_DATA_DIR} 0750 redis redis -\n" if @model.spam_filter
+          volumes << "d #{CloudModel::Services::Mail::SIGNATURE_DIR} 0755 clamav clamav -\n" if @model.spam_filter && @model.virus_scan
           volumes << "d #{CloudModel::Services::MailMonitoring::PROBE_DIR} 0755 nobody nogroup -\n"
           upload_to_guest volumes, "/etc/tmpfiles.d/mail.conf", "0644"
         end
@@ -198,6 +199,14 @@ module CloudModel
             # enables a daily one-shot update beside it, which fails as long as
             # the daemon holds the log: mask it, unit and timer.
             chroot! @guest.deploy_path, "ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.service && ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.timer", "Failed to switch off the one-shot signature update"
+            # A data volume over the signatures comes empty the first time,
+            # and the scanner does not start without signatures: keep those
+            # of the template beside it (links, no second copy) and put
+            # them in before the scanner starts, where there are none.
+            mail = CloudModel::Services::Mail
+            chroot! @guest.deploy_path, "rm -rf #{mail::SIGNATURE_SEED_DIR} && cp -al #{mail::SIGNATURE_DIR} #{mail::SIGNATURE_SEED_DIR}", "Failed to keep the signatures of the template"
+            render_to_guest "/cloud_model/guest/etc/systemd/system/clamav-seed.service", "/etc/systemd/system/clamav-seed.service", 0644, locals
+            chroot! @guest.deploy_path, "ln -sf /etc/systemd/system/clamav-seed.service /etc/systemd/system/multi-user.target.wants/", "Failed to enable the seeding of the signatures"
           end
 
           dkim_dir = CloudModel::Services::Mail::DKIM_DIR

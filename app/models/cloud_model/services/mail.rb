@@ -33,7 +33,9 @@ module CloudModel
     # signed with the DKIM key of its domain ({#dkim_keys}, made on the
     # first deploy and kept here, because a deploy builds a new container).
     # With {#virus_scan} attachments are shown to ClamAV as well, which needs
-    # more than a gigabyte of memory. What rspamd learns (its statistics,
+    # more than a gigabyte of memory; its signatures are kept fresh in
+    # `/var/lib/clamav`, which starts with those of the template after every
+    # deploy unless it is a data volume. What rspamd learns (its statistics,
     # the greylist) lives in a Redis of the guest and starts anew with every
     # deploy unless `/var/lib/redis` is a data volume.
     #
@@ -238,6 +240,12 @@ module CloudModel
       # What the filter learned (statistics, greylist, reputation), kept by
       # its Redis; meant to be a data volume like {VMAIL_DIR}.
       FILTER_DATA_DIR = '/var/lib/redis'.freeze
+      # The signatures of the virus scan, kept fresh by their updater; meant
+      # to be a data volume as well, or every deploy starts again with the
+      # signatures of the template. {SIGNATURE_SEED_DIR} holds those for a
+      # volume that comes empty.
+      SIGNATURE_DIR = '/var/lib/clamav'.freeze
+      SIGNATURE_SEED_DIR = '/var/lib/clamav.seed'.freeze
       # Port rspamd takes mail from Postfix on (milter), on localhost.
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048

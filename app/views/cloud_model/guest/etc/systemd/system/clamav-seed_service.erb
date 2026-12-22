@@ -1,0 +1,14 @@
+# Written by the deploy. A data volume over the signatures of the virus
+# scan comes empty the first time; the scanner does not start without
+# signatures. Put those of the template in, where there are none.
+[Unit]
+Description=Signatures of the template for an empty signature volume
+Before=clamav-daemon.service clamav-freshclam.service
+ConditionPathExistsGlob=!<%= CloudModel::Services::Mail::SIGNATURE_DIR %>/*.c[vl]d
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'cp -a <%= CloudModel::Services::Mail::SIGNATURE_SEED_DIR %>/. <%= CloudModel::Services::Mail::SIGNATURE_DIR %>/ && chown -R clamav:clamav <%= CloudModel::Services::Mail::SIGNATURE_DIR %>'
+
+[Install]
+WantedBy=multi-user.target

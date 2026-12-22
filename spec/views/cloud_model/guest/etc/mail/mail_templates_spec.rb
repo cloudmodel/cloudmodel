@@ -268,6 +268,15 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the signatures of the virus scan' do
+    it 'are put in from the template before the scanner starts, only where there are none' do
+      unit = render_template('systemd/system/clamav-seed_service')
+      expect(unit).to include "Before=clamav-daemon.service clamav-freshclam.service\n"
+      expect(unit).to include "ConditionPathExistsGlob=!/var/lib/clamav/*.c[vl]d\n"
+      expect(unit).to include "cp -a /var/lib/clamav.seed/. /var/lib/clamav/ && chown -R clamav:clamav /var/lib/clamav'\n"
+    end
+  end
+
   describe 'the delivery probe' do
     it 'sends a mail to a local address and notes its arrival, reading nothing' do
       render template: 'cloud_model/guest/usr/local/sbin/mail-probe', locals: { guest: guest, model: model }
