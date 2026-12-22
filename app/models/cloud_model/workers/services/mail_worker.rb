@@ -59,6 +59,8 @@ module CloudModel
           write_certificate
           upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
           write_filter_config if @model.spam_filter
+          # what the web server of the guest answers for the mail service
+          render_to_guest "/cloud_model/guest/etc/nginx/server.d/mail.conf", CloudModel::Services::Mail::WEB_CONFIG, 0644, locals if @model.web_answers?
           if @model.login_ban
             render_to_guest "/cloud_model/guest/etc/fail2ban/filter.d/dovecot-login.conf", "/etc/fail2ban/filter.d/dovecot-login.conf", 0644, locals
             render_to_guest "/cloud_model/guest/etc/fail2ban/jail.d/mail.local", "/etc/fail2ban/jail.d/mail.local", 0644, locals

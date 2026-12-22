@@ -52,6 +52,11 @@ module CloudModel
               value: reputation['reverse_name']
             listed = Array(reputation['listed'])
             do_check :blocklisted, 'Sending address on no block list', { critical: listed.any? }, message: "Listed on #{listed.join(', ')}", value: listed.join(', ')
+            unless reputation['policy_failed'].nil?
+              failed = Array(reputation['policy_failed'])
+              do_check :tls_policy, 'TLS policy of the domains is served', { warning: failed.any? },
+                message: "Not served, or not the policy of the service, for #{failed.join(', ')}: check the name mta-sts.<domain> and the certificate of the web server", value: failed.join(', ')
+            end
           end
         end
 

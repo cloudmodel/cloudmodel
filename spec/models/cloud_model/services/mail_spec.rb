@@ -836,4 +836,106 @@ describe CloudModel::Services::Mail do
       subject.update_crt
     end
   end
+
+  describe 'tls policy and client setup' do
+    subject { CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com example.org] }
+    let(:nginx) { CloudModel::Services::Nginx.new }
+
+    before do
+      allow(guest).to receive(:external_hostname).and_return 'web.example.com'
+      allow(guest).to receive(:services).and_return [subject, nginx]
+    end
+
+    it { expect(subject).to have_field(:tls_policy).of_type(String).with_default_value_of(nil) }
+    it { expect(subject).to have_field(:client_setup).of_type(Mongoid::Boolean).with_default_value_of(false) }
+
+    it 'should answer nothing over the web and publish no records by default' do
+      expect(subject.web_answers?).to eq false
+      expect(subject.web_hostnames).to eq []
+      expect(subject.dns_records.map { |r| r[:type] }.uniq.sort).to eq %w[MX TXT]
+    end
+
+    it 'should know the modes of a policy only' do
+      subject.tls_policy = 'enforce'
+      subject.valid?
+      expect(subject.errors[:tls_policy]).to be_empty
+      subject.tls_policy = 'none'
+      subject.valid?
+      expect(subject.errors[:tls_policy]).not_to be_empty
+    end
+
+    it 'should write the policy for the name the MX records point to, kept a day while tried and a week when it holds' do
+      subject.tls_policy = 'testing'
+      expect(subject.tls_policy_text).to eq "version: STSv1\r\nmode: testing\r\nmx: mail.example.com\r\nmax_age: 86400\r\n"
+      subject.tls_policy = 'enforce'
+      expect(subject.tls_policy_text).to eq "version: STSv1\r\nmode: enforce\r\nmx: mail.example.com\r\nmax_age: 604800\r\n"
+    end
+
+    it 'should name the policy by its text, so a change makes others fetch it again' do
+      subject.tls_policy = 'testing'
+      testing = subject.tls_policy_id
+      expect(testing).to match(/\A[0-9a-f]{20}\z/)
+      expect(subject.tls_policy_id).to eq testing
+      subject.tls_policy = 'enforce'
+      expect(subject.tls_policy_id).not_to eq testing
+    end
+
+    it 'should publish the policy record and lead its name to the web server of the guest' do
+      subject.tls_policy = 'enforce'
+      records = subject.dns_records
+      expect(records).to include(name: '_mta-sts.example.com', type: 'TXT', value: "v=STSv1; id=#{subject.tls_policy_id}")
+      expect(records).to include(name: 'mta-sts.example.org', type: 'CNAME', value: 'web.example.com.')
+      expect(subject.web_hostnames).to eq %w[mta-sts.example.com mta-sts.example.org]
+      expect(records.map { |r| r[:type] }).not_to include 'SRV'
+    end
+
+    it 'should publish where mail programs find the settings' do
+      subject.client_setup = true
+      records = subject.dns_records
+      expect(records).to include(name: 'autoconfig.example.com', type: 'CNAME', value: 'web.example.com.')
+      expect(records).to include(name: 'autodiscover.example.org', type: 'CNAME', value: 'web.example.com.')
+      expect(records).to include(name: '_autodiscover._tcp.example.com', type: 'SRV', value: '0 0 443 web.example.com.')
+      expect(records).to include(name: '_imaps._tcp.example.com', type: 'SRV', value: '0 1 993 mail.example.com.')
+      expect(records).to include(name: '_submissions._tcp.example.com', type: 'SRV', value: '0 1 465 mail.example.com.')
+      expect(records).to include(name: '_submission._tcp.example.com', type: 'SRV', value: '0 2 587 mail.example.com.')
+      expect(subject.web_hostnames).to eq %w[autoconfig.example.com autodiscover.example.com autoconfig.example.org autodiscover.example.org]
+    end
+
+    it 'should lead the names to the mail server itself where the guest has no name of its own' do
+      allow(guest).to receive(:external_hostname).and_return nil
+      subject.tls_policy = 'testing'
+      expect(subject.dns_records).to include(name: 'mta-sts.example.com', type: 'CNAME', value: 'mail.example.com.')
+    end
+
+    it 'should need a web server on the guest for either' do
+      allow(guest).to receive(:services).and_return [subject]
+      subject.valid?
+      expect(subject.errors[:tls_policy] + subject.errors[:client_setup]).to be_empty
+      subject.tls_policy = 'testing'
+      subject.client_setup = true
+      subject.valid?
+      expect(subject.errors[:tls_policy]).to eq ['needs a web server on the guest']
+      expect(subject.errors[:client_setup]).to eq ['needs a web server on the guest']
+      allow(guest).to receive(:services).and_return [subject, nginx]
+      subject.valid?
+      expect(subject.errors[:tls_policy] + subject.errors[:client_setup]).to be_empty
+    end
+
+    it 'should tell the domains whose policy is not served as written' do
+      subject.tls_policy = 'enforce'
+      served = { 'example.com' => subject.tls_policy_text, 'example.org' => "version: STSv1\r\nmode: testing\r\n" }
+      expect(subject.tls_policy_failures(fetcher: ->(domain) { served[domain] })).to eq %w[example.org]
+      expect(subject.tls_policy_failures(fetcher: ->(_) { raise OpenSSL::SSL::SSLError, 'certificate verify failed' })).to eq %w[example.com example.org]
+      expect(subject.tls_policy_failures(fetcher: ->(_) { nil })).to eq %w[example.com example.org]
+    end
+
+    it 'should look at the policy with the reputation, and only with a policy' do
+      allow(subject).to receive(:sending_address).and_return '203.0.113.7'
+      allow(subject).to receive(:set)
+      resolver = double 'resolver', getnames: [], getaddresses: []
+      expect(subject.check_reputation!(resolver: resolver, policy_fetcher: ->(_) { raise 'not asked' })).not_to have_key 'policy_failed'
+      subject.tls_policy = 'testing'
+      expect(subject.check_reputation!(resolver: resolver, policy_fetcher: ->(_) { subject.tls_policy_text })['policy_failed']).to eq []
+    end
+  end
 end

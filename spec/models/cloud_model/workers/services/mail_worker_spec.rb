@@ -126,6 +126,17 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should give the web server nothing to answer unless the service asks for it' do
+      expect(subject).not_to receive(:render_to_guest).with(%r{nginx}, any_args)
+      subject.write_config
+    end
+
+    it 'should write what the web server answers for the mail service' do
+      model.client_setup = true
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/nginx/server.d/mail.conf', '/etc/nginx/server.d/mail.conf', 0644, { guest: guest, model: model })
+      subject.write_config
+    end
+
     it 'should hand the mailbox directory to its user' do
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/vmail && chown vmail:vmail /var/vmail && chmod 750 /var/vmail', anything)
       subject.write_config

@@ -60,6 +60,14 @@ module CloudModel
     # addresses of their own, `dmarc-reports@` and `tls-reports@`, and are
     # counted in the guest instead of read by somebody ({#delivery_report}).
     #
+    # Two things the web server of the guest (an {Nginx} service beside this
+    # one) answers for the mail service, under names of the domains it has
+    # to have a certificate for ({#web_hostnames}): with {#tls_policy} the
+    # policy that tells other servers to deliver over TLS and to this server
+    # only (MTA-STS), and with {#client_setup} the settings mail programs
+    # ask for by the mail address (Thunderbird's autoconfig, Outlook's
+    # autodiscover). The settings name the mail address as the login.
+    #
     # Needs Dovecot 2.4 and its configuration syntax: the guest OS must be
     # one of {OS_VERSIONS}.
     class Mail < Base
@@ -143,6 +151,22 @@ module CloudModel
       #     moved into the Junk folder is junk, one moved out of it (not
       #     into the trash) is not. Needs the filter.
       field :junk_learning, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] tls_policy
+      #   @return [String, nil] whether the domains tell other servers to
+      #     deliver over TLS to this server only (MTA-STS): `testing` (they
+      #     report what would have failed), `enforce` (they do not deliver
+      #     otherwise), blank for no policy. Needs a web server on the
+      #     guest that answers for `mta-sts.<domain>` with a certificate.
+      field :tls_policy, type: String, default: nil
+
+      # @!attribute [rw] client_setup
+      #   @return [Boolean] let mail programs find the settings of the
+      #     server by the mail address: the answers Thunderbird and Outlook
+      #     ask a web server of the domain for, and the SRV records. Needs a
+      #     web server on the guest that answers for `autoconfig.<domain>`
+      #     and `autodiscover.<domain>` with a certificate.
+      field :client_setup, type: Mongoid::Boolean, default: false
 
       # @!attribute [rw] dmarc_policy
       #   @return [String] what receivers are asked to do with mail under a
@@ -267,6 +291,13 @@ module CloudModel
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
       DMARC_POLICIES = %w[none quarantine reject].freeze
+      TLS_POLICIES = %w[testing enforce].freeze
+      # How long another server may keep the policy, in seconds: a day
+      # while it is tried out, a week once it holds.
+      TLS_POLICY_MAX_AGE = { 'testing' => 86_400, 'enforce' => 604_800 }.freeze
+      # What the web server of the guest answers for the mail service: a
+      # file the web server's configuration includes.
+      WEB_CONFIG = '/etc/nginx/server.d/mail.conf'.freeze
       # Reports of other servers about the mail of the domains: the script
       # that counts them, its settings, where it keeps its sums (they start
       # anew with a deploy), for how many days, the local name Postfix
@@ -392,6 +423,8 @@ module CloudModel
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
       validates :send_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, allow_nil: true
       validates :dmarc_policy, inclusion: { in: DMARC_POLICIES }
+      validates :tls_policy, inclusion: { in: TLS_POLICIES }, allow_blank: true
+      validate :web_answers_need_a_web_server
       validate :report_addresses_must_be_free
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
       validates :spam_junk_score, numericality: { greater_than: 0 }
@@ -449,6 +482,36 @@ module CloudModel
       # @return [Boolean] whether the filter learns from what users move
       def junk_learning?
         spam_filter && junk_learning
+      end
+
+      # @return [Boolean] whether the domains publish a policy for TLS (MTA-STS)
+      def tls_policy?
+        tls_policy.present?
+      end
+
+      # @return [String] the policy as other servers fetch it from
+      #   `https://mta-sts.<domain>/.well-known/mta-sts.txt`
+      def tls_policy_text
+        ["version: STSv1", "mode: #{tls_policy}", "mx: #{effective_hostname}", "max_age: #{TLS_POLICY_MAX_AGE.fetch(tls_policy.to_s, 86_400)}"].join("\r\n") + "\r\n"
+      end
+
+      # @return [String] names the policy: other servers fetch it again when this changes
+      def tls_policy_id
+        Digest::SHA256.hexdigest(tls_policy_text)[0, 20]
+      end
+
+      # @return [Boolean] whether the web server of the guest answers for the mail service
+      def web_answers?
+        tls_policy? || client_setup
+      end
+
+      # @return [Array<String>] the names the web server of the guest has
+      #   to answer for, with a certificate that names them
+      def web_hostnames
+        names = []
+        names += domains.map { |domain| "mta-sts.#{domain}" } if tls_policy?
+        names += domains.flat_map { |domain| ["autoconfig.#{domain}", "autodiscover.#{domain}"] } if client_setup
+        names
       end
 
       # @param kind [Symbol] `:dmarc` or `:tls`
@@ -706,8 +769,31 @@ module CloudModel
           reports_to = delivery_reports ? report_address(:dmarc, domain) : "postmaster@#{domain}"
           records << { name: "_dmarc.#{domain}", type: 'TXT', value: "v=DMARC1; p=#{dmarc_policy}; rua=mailto:#{reports_to}" }
           records << { name: "_smtp._tls.#{domain}", type: 'TXT', value: "v=TLSRPTv1; rua=mailto:#{report_address(:tls, domain)}" } if delivery_reports
-          records
+          records + web_records(domain)
         end
+      end
+
+      # The records of a domain for what the web server of the guest
+      # answers: the TLS policy and where it is fetched, and where mail
+      # programs ask for the settings (RFC 6186 and the names Thunderbird
+      # and Outlook try).
+      # @return [Array<Hash>]
+      def web_records domain
+        web_host = "#{guest&.external_hostname.presence || effective_hostname}."
+        records = []
+        if tls_policy?
+          records << { name: "_mta-sts.#{domain}", type: 'TXT', value: "v=STSv1; id=#{tls_policy_id}" }
+          records << { name: "mta-sts.#{domain}", type: 'CNAME', value: web_host }
+        end
+        if client_setup
+          records << { name: "autoconfig.#{domain}", type: 'CNAME', value: web_host }
+          records << { name: "autodiscover.#{domain}", type: 'CNAME', value: web_host }
+          records << { name: "_autodiscover._tcp.#{domain}", type: 'SRV', value: "0 0 443 #{web_host}" }
+          records << { name: "_imaps._tcp.#{domain}", type: 'SRV', value: "0 1 #{IMAPS_PORT} #{effective_hostname}." }
+          records << { name: "_submissions._tcp.#{domain}", type: 'SRV', value: "0 1 #{SUBMISSIONS_PORT} #{effective_hostname}." }
+          records << { name: "_submission._tcp.#{domain}", type: 'SRV', value: "0 2 #{SUBMISSION_PORT} #{effective_hostname}." }
+        end
+        records
       end
 
       # @return [String] the password field of a mailbox in Dovecot's user file
@@ -770,6 +856,14 @@ module CloudModel
         alias_targets.fetch(address, []).flat_map do |target|
           alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
         end.uniq
+      end
+
+      def web_answers_need_a_web_server
+        return unless web_answers? && guest
+        return if guest.services.any? { |service| service.is_a?(CloudModel::Services::Nginx) }
+
+        errors.add :tls_policy, 'needs a web server on the guest' if tls_policy?
+        errors.add :client_setup, 'needs a web server on the guest' if client_setup
       end
 
       def report_addresses_must_be_free

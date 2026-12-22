@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A mail service can publish a TLS policy and let mail programs find
+  their settings** (`tls_policy`: `testing` or `enforce`, off by default;
+  `client_setup`, off by default). The policy (MTA-STS) tells other
+  servers to deliver over TLS and to this server only; the settings are
+  what Thunderbird (autoconfig) and Outlook (autodiscover) ask for by the
+  mail address, plus the SRV records of RFC 6186. Both are answered by the
+  Nginx service of the same guest (`/etc/nginx/server.d/mail.conf`), which
+  has to answer for `mta-sts.<domain>`, `autoconfig.<domain>` and
+  `autodiscover.<domain>` with a certificate that names them
+  (`Mail#web_hostnames`); the records are published with the others. The
+  monitoring fetches each policy once a day the way a sender does and
+  warns when it is not served (check `tls_policy`).
 - **Mail service counts what other servers report** (`delivery_reports`,
   on by default): DMARC and TLS reports go to addresses of their own
   (`dmarc-reports@`, `tls-reports@` of every domain, published in the

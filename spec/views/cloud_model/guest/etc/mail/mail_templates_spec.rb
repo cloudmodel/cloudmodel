@@ -544,4 +544,48 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(login).to include "info@example.com ada@example.com, grace@example.org\n"
     end
   end
+
+  describe 'nginx/server.d/mail.conf' do
+    let(:model) { CloudModel::Services::Mail.new hostname: 'mail.example.com', domains: %w[example.com example.org] }
+
+    def web_answers
+      render template: 'cloud_model/guest/etc/nginx/server_d/mail_conf', locals: { model: model, guest: nil }
+      rendered
+    end
+
+    it 'should answer the policy as one line with the line ends the policy asks for' do
+      model.tls_policy = 'enforce'
+      expect(web_answers).to include 'location = /.well-known/mta-sts.txt {'
+      expect(web_answers).to include 'return 200 "version: STSv1\r\nmode: enforce\r\nmx: mail.example.com\r\nmax_age: 604800\r\n";'
+      expect(web_answers).not_to include 'clientConfig'
+    end
+
+    it 'should answer the settings with the mail address as login, for every domain' do
+      model.client_setup = true
+      expect(web_answers).not_to include 'mta-sts'
+      config = Nokogiri::XML(web_answers[/<\?xml version="1.0" encoding="UTF-8"\?>.*?<\/clientConfig>/m]) { |c| c.strict }
+      expect(config.xpath('//domain').map(&:text)).to eq %w[example.com example.org]
+      expect(config.xpath('//incomingServer[@type="imap"]/hostname').text).to eq 'mail.example.com'
+      expect(config.xpath('//incomingServer/port').text).to eq '993'
+      expect(config.xpath('//outgoingServer/port').text).to eq '465'
+      expect(config.xpath('//username').map(&:text).uniq).to eq ['%EMAILADDRESS%']
+    end
+
+    it 'should answer Outlook with both servers, whatever case it asks in' do
+      model.client_setup = true
+      expect(web_answers).to include 'location ~* ^/autodiscover/autodiscover\.xml$ {'
+      answer = Nokogiri::XML(web_answers[/<\?xml version="1.0" encoding="utf-8"\?>.*?<\/Autodiscover>/m]) { |c| c.strict }
+      answer.remove_namespaces!
+      expect(answer.xpath('//Protocol/Type').map(&:text)).to eq %w[IMAP SMTP]
+      expect(answer.xpath('//Protocol/Port').map(&:text)).to eq %w[993 465]
+      expect(answer.xpath('//Protocol/Server').map(&:text).uniq).to eq ['mail.example.com']
+    end
+
+    it 'should hold no quote that ends the answer early' do
+      model.client_setup = true
+      bodies = web_answers.scan(/return 200 '(.*?)';\n\}/m).flatten
+      expect(bodies.size).to eq 2
+      bodies.each { |body| expect(body).not_to include "'" }
+    end
+  end
 end

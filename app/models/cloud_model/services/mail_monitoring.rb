@@ -1,3 +1,4 @@
+require 'net/http'
 require 'resolv'
 
 module CloudModel
@@ -136,7 +137,7 @@ module CloudModel
       # 127.255.255.0/24 is a list refusing the asker (a public resolver,
       # too many questions), not a listing.
       # @return [Hash] {#reputation}
-      def check_reputation! now: Time.now.utc, resolver: Resolv::DNS.new
+      def check_reputation! now: Time.now.utc, resolver: Resolv::DNS.new, policy_fetcher: method(:fetch_tls_policy)
         address = sending_address or return {}
         resolver.timeouts = [3, 5] if resolver.respond_to?(:timeouts=)
 
@@ -149,8 +150,34 @@ module CloudModel
         end
 
         found = { 'reverse_name' => names.first, 'confirmed' => confirmed, 'listed' => listed }
+        found['policy_failed'] = tls_policy_failures(fetcher: policy_fetcher) if tls_policy?
         set reputation: found, reputation_checked_at: now
         found
+      end
+
+      # Fetches the TLS policy of every domain the way a sending server
+      # does: under its name, over HTTPS, with a certificate that is
+      # checked. A domain whose policy cannot be fetched or is not the one
+      # of the service is not protected by it — and with a remembered
+      # policy that no longer fits, senders hold their mail back.
+      # @return [Array<String>] the domains whose policy is not served
+      def tls_policy_failures fetcher: method(:fetch_tls_policy)
+        domains.reject do |domain|
+          fetcher.call(domain).to_s == tls_policy_text
+        rescue StandardError
+          false
+        end
+      end
+
+      # @return [String, nil] the policy a domain serves, nil unless it answers 200
+      def fetch_tls_policy domain
+        http = Net::HTTP.new("mta-sts.#{domain}", 443)
+        http.use_ssl = true
+        http.verify_mode = OpenSSL::SSL::VERIFY_PEER
+        http.open_timeout = 5
+        http.read_timeout = 5
+        response = http.get('/.well-known/mta-sts.txt')
+        response.code == '200' ? response.body : nil
       end
     end
   end

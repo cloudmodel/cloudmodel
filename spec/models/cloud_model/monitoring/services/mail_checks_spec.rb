@@ -80,6 +80,29 @@ describe CloudModel::Monitoring::Services::MailChecks do
     end
   end
 
+  describe 'tls policy' do
+    it 'should say nothing without a policy' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'reputation' => { 'confirmed' => true, 'listed' => [] })
+      expect(subject).not_to receive(:do_check).with(:tls_policy, any_args)
+      allow(subject).to receive(:do_check)
+      subject.check
+    end
+
+    it 'should warn about domains whose policy is not served' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'reputation' => { 'confirmed' => true, 'listed' => [], 'policy_failed' => %w[example.org] })
+      allow(subject).to receive(:do_check)
+      expect(subject).to receive(:do_check).with(:tls_policy, anything, { warning: true }, hash_including(value: 'example.org'))
+      subject.check
+    end
+
+    it 'should be content when every policy is served' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'reputation' => { 'confirmed' => true, 'listed' => [], 'policy_failed' => [] })
+      allow(subject).to receive(:do_check)
+      expect(subject).to receive(:do_check).with(:tls_policy, anything, { warning: false }, anything)
+      subject.check
+    end
+  end
+
   describe 'check_reputation' do
     it 'should leave the DNS alone while no look is due' do
       expect(service).not_to receive(:check_reputation!)
