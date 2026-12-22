@@ -28,6 +28,9 @@ location ~ ^/(\.well-known/autoconfig/)?mail/config-v1\.1\.xml$ {
       <hostname><%= host %></hostname>
       <port><%= CloudModel::Services::Mail::IMAPS_PORT %></port>
       <socketType>SSL</socketType>
+<% if model.client_token_login && model.oauth2? -%>
+      <authentication>OAuth2</authentication>
+<% end -%>
       <authentication>password-cleartext</authentication>
       <username>%EMAILADDRESS%</username>
     </incomingServer>
@@ -35,6 +38,9 @@ location ~ ^/(\.well-known/autoconfig/)?mail/config-v1\.1\.xml$ {
       <hostname><%= host %></hostname>
       <port><%= CloudModel::Services::Mail::SUBMISSIONS_PORT %></port>
       <socketType>SSL</socketType>
+<% if model.client_token_login && model.oauth2? -%>
+      <authentication>OAuth2</authentication>
+<% end -%>
       <authentication>password-cleartext</authentication>
       <username>%EMAILADDRESS%</username>
     </outgoingServer>

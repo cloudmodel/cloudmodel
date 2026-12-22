@@ -930,6 +930,48 @@ describe CloudModel::Services::Mail do
 
     it { expect(subject).to have_field(:tls_policy).of_type(String).with_default_value_of(nil) }
     it { expect(subject).to have_field(:client_setup).of_type(Mongoid::Boolean).with_default_value_of(false) }
+    it { expect(subject).to have_field(:client_token_login).of_type(Mongoid::Boolean).with_default_value_of(false) }
+    it { expect(subject).to have_field(:groupware_url).of_type(String).with_default_value_of(nil) }
+
+    it 'should take the login by token into the settings only with the settings and the tokens' do
+      subject.client_token_login = true
+      subject.valid?
+      expect(subject.errors[:client_token_login]).to eq ['needs the settings for mail programs', 'needs the login by token']
+
+      subject.client_setup = true
+      subject.oauth2_introspection_url = 'https://login.example.com/oauth/introspect'
+      subject.valid?
+      expect(subject.errors[:client_token_login]).to be_empty
+    end
+
+    it 'should take the root of a groupware server over TLS and nothing else' do
+      ['https://cloud.example.com/remote.php/dav', 'https://cloud.example.com:8443/dav/', 'https://cloud.example.com', nil, ''].each do |url|
+        subject.groupware_url = url
+        subject.valid?
+        expect(subject.errors[:groupware_url]).to be_empty, url.inspect
+      end
+      ['http://cloud.example.com/dav', 'https://cloud.example.com/dav?x=1', 'https://cloud.example.com/a b', 'cloud.example.com'].each do |url|
+        subject.groupware_url = url
+        subject.valid?
+        expect(subject.errors[:groupware_url]).not_to be_empty, url
+      end
+    end
+
+    it 'should publish where address books and calendars are, per domain, only when told' do
+      subject.domains = %w[example.com example.org]
+      expect(subject.dns_records.map { |r| r[:name] }.grep(/dav/)).to be_empty
+
+      subject.groupware_url = 'https://Cloud.example.com/remote.php/dav'
+      records = subject.dns_records
+      expect(records).to include(name: '_carddavs._tcp.example.com', type: 'SRV', value: '0 1 443 cloud.example.com.')
+      expect(records).to include(name: '_carddavs._tcp.example.com', type: 'TXT', value: 'path=/remote.php/dav')
+      expect(records).to include(name: '_caldavs._tcp.example.org', type: 'SRV', value: '0 1 443 cloud.example.com.')
+      expect(records).to include(name: '_caldavs._tcp.example.org', type: 'TXT', value: 'path=/remote.php/dav')
+
+      subject.groupware_url = 'https://cloud.example.com:8443'
+      expect(subject.dns_records).to include(name: '_caldavs._tcp.example.com', type: 'SRV', value: '0 1 8443 cloud.example.com.')
+      expect(subject.dns_records).to include(name: '_caldavs._tcp.example.com', type: 'TXT', value: 'path=/')
+    end
 
     it 'should answer nothing over the web and publish no records by default' do
       expect(subject.web_answers?).to eq false

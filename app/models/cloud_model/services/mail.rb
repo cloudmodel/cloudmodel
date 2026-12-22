@@ -176,6 +176,22 @@ module CloudModel
       #     and `autodiscover.<domain>` with a certificate.
       field :client_setup, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] client_token_login
+      #   @return [Boolean] with {#client_setup} and {#oauth2?}: the settings
+      #     Thunderbird asks for name the login by token (`OAuth2`) before
+      #     the password. A mail program that knows no OAuth provider for
+      #     the server takes the next way, the password; one that does (by
+      #     an add-on, by its own list) logs in without one.
+      field :client_token_login, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] groupware_url
+      #   @return [String, nil] where the users' address books and calendars
+      #     are (the root of a CardDAV/CalDAV server, such as
+      #     `https://cloud.example.com/remote.php/dav`). Published per domain
+      #     as the SRV and TXT records of RFC 6764, by which a mail program
+      #     finds both from the mail address. Blank: no such records.
+      field :groupware_url, type: String, default: nil
+
       # @!attribute [rw] extra_signatures
       #   @return [Boolean] with {#virus_scan}: fetch signatures beyond the
       #     official ones (Sanesecurity; fangfrisch keeps them fresh). They name phishing and fresh malware early and are
@@ -505,6 +521,8 @@ module CloudModel
       validates :oauth2_introspection_url, format: { with: %r{\Ahttps?://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :oauth2_username_attribute, format: { with: /\A[A-Za-z0-9_.-]+\z/ }
       validate :oauth2_ca_must_be_certificates
+      validates :groupware_url, format: { with: %r{\Ahttps://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._~/-]*)?\z} }, allow_blank: true
+      validate :client_token_login_needs_setup_and_tokens
       validates :directory_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :notice_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
@@ -945,7 +963,7 @@ module CloudModel
           reports_to = delivery_reports ? report_address(:dmarc, domain) : "postmaster@#{domain}"
           records << { name: "_dmarc.#{domain}", type: 'TXT', value: "v=DMARC1; p=#{dmarc_policy}; rua=mailto:#{reports_to}" }
           records << { name: "_smtp._tls.#{domain}", type: 'TXT', value: "v=TLSRPTv1; rua=mailto:#{report_address(:tls, domain)}" } if delivery_reports
-          records + web_records(domain)
+          records + web_records(domain) + groupware_records(domain)
         end
       end
 
@@ -976,6 +994,23 @@ module CloudModel
           records << { name: "_submission._tcp.#{domain}", type: 'SRV', value: "0 2 #{SUBMISSION_PORT} #{effective_hostname}." }
         end
         records
+      end
+
+      # Where a mail program finds the address books and calendars of the
+      # users of a domain (RFC 6764): the server as SRV record, the path on
+      # it as TXT record, for CardDAV and CalDAV over TLS.
+      # @return [Array<Hash>]
+      def groupware_records domain
+        return [] if groupware_url.blank?
+
+        url = URI.parse(groupware_url)
+        path = url.path.presence || '/'
+        %w[carddavs caldavs].flat_map do |service|
+          name = "_#{service}._tcp.#{domain}"
+          [{ name: name, type: 'SRV', value: "0 1 #{url.port} #{url.host.downcase}." }, { name: name, type: 'TXT', value: "path=#{path}" }]
+        end
+      rescue URI::InvalidURIError
+        []
       end
 
       # @return [String] the password field of a mailbox in Dovecot's user file
@@ -1080,6 +1115,13 @@ module CloudModel
 
         errors.add :tls_policy, 'needs a web server: on the guest, or on another guest that answers for this one' if tls_policy?
         errors.add :client_setup, 'needs a web server: on the guest, or on another guest that answers for this one' if client_setup
+      end
+
+      def client_token_login_needs_setup_and_tokens
+        return unless client_token_login
+
+        errors.add :client_token_login, 'needs the settings for mail programs' unless client_setup
+        errors.add :client_token_login, 'needs the login by token' unless oauth2?
       end
 
       def report_addresses_must_be_free

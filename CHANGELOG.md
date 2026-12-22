@@ -53,6 +53,15 @@
   domain (MTA-STS, `postfix-mta-sts-resolver`). The deploy installs the two
   packages where the template has none; both daemons are among the units
   the monitoring watches.
+- **A mail service can lead mail programs to the login by token and to
+  address books and calendars** (`client_token_login`, off by default;
+  `groupware_url`, blank by default). With the first, the settings
+  Thunderbird asks for name `OAuth2` before the password: a program that
+  knows an OAuth provider for the server logs in without a password, any
+  other takes the password as before. With the second, each domain gets
+  the SRV and TXT records of RFC 6764 (`_carddavs._tcp`, `_caldavs._tcp`,
+  `path=`), by which a mail program finds the users' address books and
+  calendars from the mail address; no web server of the domain is needed.
 - **A mail service can publish a TLS policy and let mail programs find
   their settings** (`tls_policy`: `testing` or `enforce`, off by default;
   `client_setup`, off by default). The policy (MTA-STS) tells other

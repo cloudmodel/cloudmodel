@@ -782,6 +782,21 @@ RSpec.describe 'mail guest templates', type: :view do
       expect(config.xpath('//username').map(&:text).uniq).to eq ['%EMAILADDRESS%']
     end
 
+    it 'should name the password alone as the way to log in' do
+      model.client_setup = true
+      config = Nokogiri::XML(web_answers[/<\?xml version="1.0" encoding="UTF-8"\?>.*?<\/clientConfig>/m]) { |c| c.strict }
+      expect(config.xpath('//authentication').map(&:text)).to eq %w[password-cleartext password-cleartext]
+    end
+
+    it 'should name the login by token before the password where that is asked for' do
+      model.client_setup = true
+      model.client_token_login = true
+      model.oauth2_introspection_url = 'https://login.example.com/oauth/introspect'
+      config = Nokogiri::XML(web_answers[/<\?xml version="1.0" encoding="UTF-8"\?>.*?<\/clientConfig>/m]) { |c| c.strict }
+      expect(config.xpath('//incomingServer/authentication').map(&:text)).to eq %w[OAuth2 password-cleartext]
+      expect(config.xpath('//outgoingServer/authentication').map(&:text)).to eq %w[OAuth2 password-cleartext]
+    end
+
     it 'should answer Outlook with both servers, whatever case it asks in' do
       model.client_setup = true
       expect(web_answers).to include 'location ~* ^/autodiscover/autodiscover\.xml$ {'
