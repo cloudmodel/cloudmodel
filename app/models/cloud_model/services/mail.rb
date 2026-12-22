@@ -804,6 +804,26 @@ module CloudModel
         Array(login_ban_ignored).join("\n")
       end
 
+      # @param value [String] block lists separated by lines, commas or spaces
+      def screening_lists_string= value
+        self.screening_lists = value.to_s.split(/[\s,]+/).reject(&:blank?)
+      end
+
+      # @return [String] the block lists asked about clients, one per line
+      def screening_lists_string
+        Array(screening_lists).join("\n")
+      end
+
+      # @param value [String] file extensions separated by lines, commas or spaces
+      def blocked_attachments_string= value
+        self.blocked_attachments = value.to_s.split(/[\s,]+/).reject(&:blank?)
+      end
+
+      # @return [String] the extensions no mail may carry, on one line
+      def blocked_attachments_string
+        blocked_extensions.join(' ')
+      end
+
       # @param value [String] addresses separated by lines, commas or spaces
       def mailboxes_string= value
         self.mailboxes = value.to_s.split(/[\s,]+/)

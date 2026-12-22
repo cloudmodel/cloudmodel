@@ -1036,4 +1036,22 @@ describe CloudModel::Services::Mail do
       expect(subject.errors[:blocked_attachments].first).to start_with 'holds what is no file extension'
     end
   end
+
+  describe 'lists as text' do
+    it 'should take the block lists as lines and give them back as lines' do
+      subject.screening_lists_string = "zen.example.net=127.0.0.[2..11]*2\n bl.example.org ,\n"
+      expect(subject.screening_lists).to eq ['zen.example.net=127.0.0.[2..11]*2', 'bl.example.org']
+      expect(subject.screening_lists_string).to eq "zen.example.net=127.0.0.[2..11]*2\nbl.example.org"
+      subject.screening_lists_string = ''
+      expect(subject.screening_lists).to eq []
+    end
+
+    it 'should take the blocked extensions however they are separated and give them back on a line' do
+      subject.blocked_attachments_string = ".EXE, scr\njs"
+      expect(subject.blocked_attachments).to eq %w[.EXE scr js]
+      expect(subject.blocked_attachments_string).to eq 'exe scr js'
+      subject.blocked_attachments_string = ' '
+      expect(subject.blocked_attachments).to eq []
+    end
+  end
 end
