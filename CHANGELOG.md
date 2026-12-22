@@ -53,6 +53,20 @@
   domain (MTA-STS, `postfix-mta-sts-resolver`). The deploy installs the two
   packages where the template has none; both daemons are among the units
   the monitoring watches.
+- **The live sync of an Nginx service no longer stops at what certbot
+  wrote, and carries the mail answers of its own guest.** Certbot's nginx
+  installer writes its certificate lines and redirects into the site
+  config of the running guest, so that file never matched its recorded
+  hash again and every sync called it edited by hand. The sync now reads
+  the file without certbot's lines (`NginxWorker.without_certbot`): equal
+  to what would be written, it is unchanged; equal to what was recorded
+  (the manifest keeps that under `<path>#certbot` from the next deploy or
+  sync on), it is written over; anything else is still an edit. And
+  `/etc/nginx/server.d/mail.conf` is in the sync plan where the mail
+  service is on the same guest too, not only on another — a changed
+  setting of the mail service reaches the web server without a redeploy.
+  On a guest deployed before this, a `mail.conf` that differs is
+  unrecorded once: sync it with `FORCE=1 FILES=mail.conf`.
 - **A mail service can lead mail programs to the login by token and to
   address books and calendars** (`client_token_login`, off by default;
   `groupware_url`, blank by default). With the first, the settings

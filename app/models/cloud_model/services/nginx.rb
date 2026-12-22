@@ -259,6 +259,13 @@ module CloudModel
         service if service&.web_answers?
       end
 
+      # @return [CloudModel::Services::Mail, nil] the mail service of the
+      #   same guest, where this web server answers for it
+      def own_mail_answers_service
+        service = guest&.services&.detect { |item| item.is_a?(CloudModel::Services::Mail) }
+        service if service&.web_answers_here?
+      end
+
       # Nginx is the primary public-facing web server / reverse proxy.
       def allow_public_service?
         true

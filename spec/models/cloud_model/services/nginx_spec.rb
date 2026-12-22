@@ -334,6 +334,15 @@ describe CloudModel::Services::Nginx do
       expect(subject.mail_answers_service).to be_nil
     end
 
+    it 'should know the mail service of its own guest once that wants answers here' do
+      expect(subject.own_mail_answers_service).to be_nil
+      mail = web_guest.services.build({ domains: %w[example.com], hostname: 'mail.example.com' }, CloudModel::Services::Mail)
+      allow(mail).to receive(:guest).and_return web_guest
+      expect(subject.own_mail_answers_service).to be_nil
+      mail.client_setup = true
+      expect(subject.own_mail_answers_service).to eq mail
+    end
+
     it 'should answer for the mail service of the guest once that wants answers' do
       mail = mail_guest.services.build({ domains: %w[example.com], hostname: 'mail.example.com' }, CloudModel::Services::Mail)
       subject.mail_answers_guest = mail_guest

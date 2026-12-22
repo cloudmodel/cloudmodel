@@ -716,6 +716,12 @@ describe CloudModel::Workers::Services::NginxWorker do
       expect(others.map { |f| f[:content] }).to all end_with("for Nginx\n")
     end
 
+    it 'puts the answers for the mail service of its own guest into the live sync plan as well' do
+      allow(ma_model).to receive(:own_mail_answers_service).and_return mail
+      file = ma_worker.config_sync_plan(certbot_cert_available: false).detect { |f| f[:path] == '/etc/nginx/server.d/mail.conf' }
+      expect(file[:content]).to eq "rendered /cloud_model/guest/etc/nginx/server.d/mail.conf for Mail\n"
+    end
+
     it 'writes the answers on deploy' do
       allow(guest).to receive(:deploy_path).and_return '/path/to/install'
       allow(ma_worker).to receive(:render_to_guest)
@@ -833,6 +839,117 @@ describe CloudModel::Workers::Services::NginxWorker do
       allow(subject).to receive(:remote_file_hash).with(site_conf).and_return 'hash-edited'
       expect(subject).not_to receive(:upload_to_guest)
       expect(subject.sync_config).to eq state: :blocked, applied: [], blocked: [{path: site_conf, reason: :edited}]
+    end
+  end
+
+  describe 'a site config certbot wrote its certificate into' do
+    let(:site_conf) { '/etc/nginx/sites-available/cloudmodel.conf' }
+    let(:rendered) do
+      <<~CONF
+        server {
+          listen                        80;
+          server_name                   www.example.com alt.example.com;
+          location / {
+            return                      444;
+          }
+        }
+
+        server {
+          listen                        443 ssl;
+          server_name                   www.example.com alt.example.com;
+          ssl_certificate               ssl/www.example.com.crt;
+          ssl_certificate_key           ssl/www.example.com.key;
+          ssl_dhparam                   ssl/dhparam.pem;
+        }
+      CONF
+    end
+    # what `certbot --nginx` makes of it
+    let(:edited) do
+      <<~CONF
+        server {
+            if ($host = alt.example.com) {
+                return 301 https://$host$request_uri;
+            } # managed by Certbot
+
+
+            if ($host = www.example.com) {
+                return 301 https://$host$request_uri;
+            } # managed by Certbot
+
+
+          listen                        80;
+          server_name                   www.example.com alt.example.com;
+          location / {
+            return                      444;
+          }
+
+
+
+
+        }
+
+        server {
+          listen                        443 ssl;
+          server_name                   www.example.com alt.example.com;
+            ssl_certificate /etc/letsencrypt/live/www.example.com/fullchain.pem; # managed by Certbot
+            ssl_certificate_key /etc/letsencrypt/live/www.example.com/privkey.pem; # managed by Certbot
+          ssl_dhparam                   ssl/dhparam.pem;
+        }
+      CONF
+    end
+    let(:plain_hash) { Digest::SHA256.hexdigest described_class.without_certbot(rendered) }
+    let(:file) { {path: site_conf, content: rendered, hash: Digest::SHA256.hexdigest(rendered)} }
+
+    before { model.ssl_certbot = true }
+
+    it 'reads the same without what certbot wrote, and differently once something else changed' do
+      expect(described_class.without_certbot(edited)).to eq described_class.without_certbot(rendered)
+      expect(described_class.without_certbot(rendered)).to include 'ssl_dhparam', 'return                      444;'
+      expect(described_class.without_certbot(edited.sub('return                      444;', 'return 200;'))).not_to eq described_class.without_certbot(rendered)
+      expect(described_class.without_certbot(edited.sub("  ssl_dhparam", "  if ($host = evil.example.com) { return 301 https://evil.example.com; }\n  ssl_dhparam"))).not_to eq described_class.without_certbot(rendered)
+    end
+
+    it 'counts as unchanged where only certbot stands between the file and what would be written' do
+      allow(subject).to receive(:guest_sh).with("cat #{site_conf}").and_return [true, edited]
+      expect(subject.certbot_state(file, {})).to eq :unchanged
+    end
+
+    it 'counts as changed where the file is the recorded one but for certbot, and the config moved on' do
+      allow(subject).to receive(:guest_sh).with("cat #{site_conf}").and_return [true, edited]
+      newer = file.merge(content: rendered.sub('444', '403'))
+      expect(subject.certbot_state(newer, {"#{site_conf}#certbot" => plain_hash})).to eq :changed
+      expect(subject.certbot_state(newer, {})).to be_nil
+      expect(subject.certbot_state(newer, {"#{site_conf}#certbot" => 'another'})).to be_nil
+    end
+
+    it 'says nothing for a hand-edited file, for other files and without certbot' do
+      allow(subject).to receive(:guest_sh).with("cat #{site_conf}").and_return [true, edited.sub('444', '200')]
+      expect(subject.certbot_state(file, {"#{site_conf}#certbot" => plain_hash})).to be_nil
+      expect(subject.certbot_state(file.merge(path: '/etc/nginx/nginx.conf'), {})).to be_nil
+      model.ssl_certbot = false
+      expect(subject.certbot_state(file, {})).to be_nil
+    end
+
+    it 'lets the sync write over certbot\'s lines instead of calling the file edited' do
+      newer = {template: 't', path: site_conf, content: rendered.sub('444', '403'), hash: 'hash-new'}
+      allow(subject).to receive(:config_sync_plan).and_return [newer]
+      allow(subject).to receive(:read_config_manifest).and_return(site_conf => 'hash-recorded', "#{site_conf}#certbot" => plain_hash)
+      allow(subject).to receive(:remote_file_hash).with(site_conf).and_return 'hash-of-certbot-form'
+      allow(subject).to receive(:guest_sh).with("cat #{site_conf}").and_return [true, edited]
+      expect(subject.sync_config(dry_run: true)).to eq state: :pending, applied: [], pending: [site_conf], blocked: []
+    end
+
+    it 'records the config without certbot beside its hash' do
+      expect(subject).to receive(:upload_to_guest) do |json, path|
+        expect(JSON.parse(json)).to eq(site_conf => file[:hash], "#{site_conf}#certbot" => plain_hash)
+      end
+      subject.send :write_config_manifest, [file]
+    end
+
+    it 'records no such entry without certbot' do
+      model.ssl_certbot = false
+      expect(subject).to receive(:upload_to_guest) { |json, _path| expect(JSON.parse(json).keys).to eq [site_conf] }
+      subject.send :write_config_manifest, [file]
     end
   end
 

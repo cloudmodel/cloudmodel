@@ -621,10 +621,12 @@ module CloudModel
             files << {template: BASIC_AUTH_USER_FILE_TEMPLATE, path: CloudModel::Services::Nginx::BASIC_AUTH_USER_FILE, mode: '0640', group: 'www'}
           end
 
-          # The answers for another guest's mail service follow that service:
-          # a changed TLS policy has to be served before its new id is in
-          # the DNS, and a sync does that without a redeploy.
-          if (mail = @model.mail_answers_service)
+          # The answers for a mail service follow that service, whether it
+          # is another guest's or this guest's own: a changed TLS policy has
+          # to be served before its new id is in the DNS, and a sync does
+          # that without a redeploy. (On the same guest the mail deploy
+          # writes the same file.)
+          if (mail = @model.mail_answers_service || @model.own_mail_answers_service)
             files << {template: MAIL_ANSWERS_TEMPLATE, path: CloudModel::Services::Mail::WEB_CONFIG, locals: {guest: mail.guest, model: mail}}
           end
 
@@ -686,6 +688,8 @@ module CloudModel
               :missing # not on the guest yet -> just write it
             elsif remote == file[:hash]
               :unchanged
+            elsif (certbot = certbot_state file, manifest)
+              certbot # certbot wrote its certificate into the file, nobody else
             elsif manifest[file[:path]].nil?
               :unrecorded # pre-manifest deploy -> unknown provenance
             elsif remote != manifest[file[:path]]
@@ -737,6 +741,41 @@ module CloudModel
           to_write.each { |file| guest_sh "rm -f #{backup_path(file[:path]).shellescape}" }
           write_config_manifest plan + kept
           {state: :applied, applied: to_write.map { |f| f[:path] }, blocked: []}
+        end
+
+        SITE_CONFIG_PATH = '/etc/nginx/sites-available/cloudmodel.conf'.freeze
+        # under this name beside the site config, the manifest keeps the hash
+        # of the config as it reads without what certbot writes into it
+        CERTBOT_MANIFEST_SUFFIX = '#certbot'.freeze
+
+        # A config as it reads without what certbot's nginx installer writes
+        # into it: its certificate lines (in place of the rendered ones), its
+        # redirects from port 80, and the blank lines it leaves.
+        # @return [String]
+        def self.without_certbot content
+          content.to_s
+                 .gsub(/^[ \t]*if \(\$host = [^)]+\) \{\s*return 301 https:\/\/\$host\$request_uri;\s*\} # managed by Certbot[ \t]*$/, '')
+                 .lines
+                 .reject { |line| line.strip.empty? || line.include?('# managed by Certbot') || line.match?(/\A\s*ssl_certificate(_key)?\s/) }
+                 .join
+        end
+
+        # Certbot edits the site config on the running guest when it gets a
+        # certificate, so that file never matches a recorded hash again. It
+        # is still ours where nothing but certbot touched it.
+        # @return [Symbol, nil] `:unchanged` where the file is what would be
+        #   written but for certbot's lines, `:changed` where it is what was
+        #   recorded but for them, nil where this cannot be said
+        def certbot_state file, manifest
+          return unless @model.ssl_certbot? && file[:path] == SITE_CONFIG_PATH
+
+          success, remote = guest_sh "cat #{file[:path].shellescape}"
+          return unless success
+
+          plain = self.class.without_certbot remote
+          return :unchanged if plain == self.class.without_certbot(file[:content])
+
+          :changed if manifest["#{file[:path]}#{CERTBOT_MANIFEST_SUFFIX}"] == Digest::SHA256.hexdigest(plain)
         end
 
         # Rollback copies must live OUTSIDE the config directories nginx
@@ -834,6 +873,9 @@ module CloudModel
 
         def write_config_manifest plan
           manifest = plan.to_h { |file| [file[:path], file[:hash]] }
+          if @model.ssl_certbot? && (site = plan.detect { |file| file[:path] == SITE_CONFIG_PATH && file[:content] })
+            manifest["#{SITE_CONFIG_PATH}#{CERTBOT_MANIFEST_SUFFIX}"] = Digest::SHA256.hexdigest(self.class.without_certbot(site[:content]))
+          end
           upload_to_guest JSON.pretty_generate(manifest), CONFIG_MANIFEST_PATH
         end
       end
