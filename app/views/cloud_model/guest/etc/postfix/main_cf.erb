@@ -34,9 +34,36 @@ smtpd_tls_auth_only = yes
 smtpd_tls_protocols = >=TLSv1.2
 smtpd_tls_mandatory_protocols = >=TLSv1.2
 smtpd_tls_loglevel = 1
+<% if model.dane? -%>
+# A domain that publishes the keys of its mail server in signed DNS (DANE)
+# gets its mail over TLS to that key only; the resolver of the guest checks
+# the signatures. Everybody else: TLS where it is offered.
+smtp_dns_support_level = dnssec
+smtp_tls_security_level = dane
+<% else -%>
 smtp_tls_security_level = may
+<% end -%>
 smtp_tls_CApath = /etc/ssl/certs
 smtp_tls_loglevel = 1
+<% if model.verify_tls? -%>
+# A domain that publishes a TLS policy (MTA-STS) gets its mail over TLS to
+# the servers the policy names only; a daemon beside Postfix looks the
+# policies up and remembers them. Without its answer mail waits.
+smtp_tls_policy_maps = socketmap:inet:127.0.0.1:<%= CloudModel::Services::Mail::TLS_POLICY_PORT %>:postfix
+<% end -%>
+<% if model.screening -%>
+
+# Port 25 is answered by a doorkeeper first: who talks before the greeting
+# or stands on enough block lists is refused there, everybody else is
+# handed to a mail process. It remembers who passed.
+postscreen_access_list = permit_mynetworks
+postscreen_greet_action = enforce
+<% if model.screening_lists.present? -%>
+postscreen_dnsbl_sites = <%= model.screening_lists.join(', ') %>
+postscreen_dnsbl_threshold = <%= CloudModel::Services::Mail::SCREENING_THRESHOLD %>
+postscreen_dnsbl_action = enforce
+<% end -%>
+<% end -%>
 
 # Who a client is, Dovecot says. Logins are taken on the submission ports
 # only (master.cf), never on port 25.

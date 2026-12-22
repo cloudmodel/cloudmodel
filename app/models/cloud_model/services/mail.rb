@@ -60,6 +60,13 @@ module CloudModel
     # addresses of their own, `dmarc-reports@` and `tls-reports@`, and are
     # counted in the guest instead of read by somebody ({#delivery_report}).
     #
+    # Three things about the network around the server, all on by default:
+    # {#local_resolver} gives the guest a resolver of its own that checks
+    # DNSSEC, {#screening} refuses clients on block lists and clients that
+    # do not keep to the protocol at port 25 before a mail process is spent
+    # on them, and {#verify_tls} checks the servers mail is delivered to
+    # where their domain asks for it (DANE, MTA-STS).
+    #
     # Two things the web server of the guest (an {Nginx} service beside this
     # one) answers for the mail service, under names of the domains it has
     # to have a certificate for ({#web_hostnames}): with {#tls_policy} the
@@ -167,6 +174,34 @@ module CloudModel
       #     web server on the guest that answers for `autoconfig.<domain>`
       #     and `autodiscover.<domain>` with a certificate.
       field :client_setup, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] local_resolver
+      #   @return [Boolean] run a resolver of its own in the guest (unbound)
+      #     that asks the name servers itself and checks DNSSEC. Block lists
+      #     refuse the big public resolvers, and only a resolver on the
+      #     machine can be believed about DNSSEC ({#verify_tls}).
+      field :local_resolver, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] screening
+      #   @return [Boolean] look at who connects to port 25 before a mail
+      #     process is spent on it (postscreen): clients that talk before
+      #     they are greeted and clients on {#screening_lists} are refused.
+      field :screening, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] screening_lists
+      #   @return [Array<String>] the block lists asked about a client, in
+      #     Postfix's notation `<zone>[=<answer>][*<weight>]`; a client is
+      #     refused from a weight of {SCREENING_THRESHOLD}. Name the answers
+      #     that mean a listing: lists answer with other addresses when
+      #     they refuse the asker.
+      field :screening_lists, type: Array, default: -> { SCREENING_LISTS.dup }
+
+      # @!attribute [rw] verify_tls
+      #   @return [Boolean] check the server mail is delivered to where its
+      #     domain asks for it: by DANE (with {#local_resolver}) and by the
+      #     TLS policy of the domain (MTA-STS). Without, TLS is used where
+      #     offered and nothing is checked. Not with a {#relay_host}.
+      field :verify_tls, type: Mongoid::Boolean, default: true
 
       # @!attribute [rw] dmarc_policy
       #   @return [String] what receivers are asked to do with mail under a
@@ -291,6 +326,14 @@ module CloudModel
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
       DMARC_POLICIES = %w[none quarantine reject].freeze
+      # Block lists asked about clients on port 25: one listing on the
+      # first is enough, the others need each other.
+      SCREENING_LISTS = ['zen.spamhaus.org=127.0.0.[2..11]*2', 'bl.spamcop.net=127.0.0.2', 'psbl.surriel.com=127.0.0.2'].freeze
+      SCREENING_THRESHOLD = 2
+      SCREENING_LIST_FORMAT = /\A[a-z0-9]([a-z0-9.-]*[a-z0-9])?(=127(\.(\d{1,3}|\[[\d.;]+\])){3})?(\*-?\d{1,2})?\z/i
+      RESOLVER_CONFIG = '/etc/unbound/unbound.conf.d/mail.conf'.freeze
+      # where the daemon answers that looks up the TLS policies of other domains
+      TLS_POLICY_PORT = 8461
       TLS_POLICIES = %w[testing enforce].freeze
       # How long another server may keep the policy, in seconds: a day
       # while it is tried out, a week once it holds.
@@ -425,6 +468,7 @@ module CloudModel
       validates :dmarc_policy, inclusion: { in: DMARC_POLICIES }
       validates :tls_policy, inclusion: { in: TLS_POLICIES }, allow_blank: true
       validate :web_answers_need_a_web_server
+      validate :screening_lists_must_be_lists
       validate :report_addresses_must_be_free
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
       validates :spam_junk_score, numericality: { greater_than: 0 }
@@ -482,6 +526,26 @@ module CloudModel
       # @return [Boolean] whether the filter learns from what users move
       def junk_learning?
         spam_filter && junk_learning
+      end
+
+      # @return [Boolean] whether the TLS of servers mail goes to is checked
+      def verify_tls?
+        verify_tls && relay_host.blank?
+      end
+
+      # @return [Boolean] whether deliveries follow DANE: only a resolver on
+      #   the machine can be believed about DNSSEC
+      def dane?
+        verify_tls? && local_resolver
+      end
+
+      # @return [String] the resolver configuration of the guest: its own
+      #   resolver first, the configured ones behind it for when it is down
+      def resolv_conf
+        lines = ["# Written by the deploy of the mail service: the resolver of the guest", "# first, the others for when it does not answer.", "nameserver 127.0.0.1"]
+        lines += Array(CloudModel.config.dns_servers).map { |server| "nameserver #{server}" }
+        lines << "options edns0 trust-ad timeout:2"
+        lines.join("\n") + "\n"
       end
 
       # @return [Boolean] whether the domains publish a policy for TLS (MTA-STS)
@@ -856,6 +920,11 @@ module CloudModel
         alias_targets.fetch(address, []).flat_map do |target|
           alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
         end.uniq
+      end
+
+      def screening_lists_must_be_lists
+        bad = Array(screening_lists).reject { |list| list.to_s.match?(SCREENING_LIST_FORMAT) }
+        errors.add :screening_lists, "holds what is no block list: #{bad.join(', ')}" if bad.any?
       end
 
       def web_answers_need_a_web_server

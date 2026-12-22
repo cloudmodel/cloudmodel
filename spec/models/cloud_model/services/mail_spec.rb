@@ -670,21 +670,32 @@ describe CloudModel::Services::Mail do
   end
 
   describe 'units' do
-    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd fail2ban] }
+    it { expect(subject.units).to eq %w[dovecot postfix redis-server rspamd unbound postfix-mta-sts-resolver fail2ban] }
 
     it 'should leave fail2ban out without the login ban' do
       subject.login_ban = false
-      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd]
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd unbound postfix-mta-sts-resolver]
     end
 
     it 'should be the two daemons alone without the filter' do
       subject.spam_filter = false
-      expect(subject.units).to eq %w[dovecot postfix fail2ban]
+      expect(subject.units).to eq %w[dovecot postfix unbound postfix-mta-sts-resolver fail2ban]
+    end
+
+    it 'should leave out the resolver and the daemon of the TLS policies where they are off' do
+      subject.local_resolver = false
+      subject.verify_tls = false
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd fail2ban]
+    end
+
+    it 'should look up no TLS policies for mail that goes to a relay' do
+      subject.relay_host = '[relay.example.net]:587'
+      expect(subject.units).not_to include 'postfix-mta-sts-resolver'
     end
 
     it 'should add ClamAV and its updater with the virus scan' do
       subject.virus_scan = true
-      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon fail2ban]
+      expect(subject.units).to eq %w[dovecot postfix redis-server rspamd clamav-freshclam clamav-daemon unbound postfix-mta-sts-resolver fail2ban]
     end
   end
 
@@ -698,6 +709,8 @@ describe CloudModel::Services::Mail do
         unit_postfix=active
         unit_redis-server=active
         unit_rspamd=failed
+        unit_unbound=active
+        unit_postfix-mta-sts-resolver=active
         unit_fail2ban=active
         filter=0
         filter_scanned=120
@@ -718,7 +731,7 @@ describe CloudModel::Services::Mail do
       expect(guest).to receive(:exec) do |command|
         expect(command).to start_with 'sh -c '
         script = Shellwords.split(command).last
-        expect(script).to start_with "UNITS=dovecot\\ postfix\\ redis-server\\ rspamd\\ fail2ban; CERT=/etc/mail/tls/mail.crt; PROBE=/var/spool/mail-probe; REPORTS=/usr/local/sbin/mail-reports\n"
+        expect(script).to start_with "UNITS=dovecot\\ postfix\\ redis-server\\ rspamd\\ unbound\\ postfix-mta-sts-resolver\\ fail2ban; CERT=/etc/mail/tls/mail.crt; PROBE=/var/spool/mail-probe; REPORTS=/usr/local/sbin/mail-reports\n"
         expect(script).not_to match(/vmail|doveadm|postcat/)
         [true, answer]
       end
@@ -936,6 +949,45 @@ describe CloudModel::Services::Mail do
       expect(subject.check_reputation!(resolver: resolver, policy_fetcher: ->(_) { raise 'not asked' })).not_to have_key 'policy_failed'
       subject.tls_policy = 'testing'
       expect(subject.check_reputation!(resolver: resolver, policy_fetcher: ->(_) { subject.tls_policy_text })['policy_failed']).to eq []
+    end
+  end
+
+  describe 'network' do
+    it { expect(subject).to have_field(:local_resolver).of_type(Mongoid::Boolean).with_default_value_of(true) }
+    it { expect(subject).to have_field(:screening).of_type(Mongoid::Boolean).with_default_value_of(true) }
+    it { expect(subject).to have_field(:screening_lists).of_type(Array) }
+    it { expect(subject).to have_field(:verify_tls).of_type(Mongoid::Boolean).with_default_value_of(true) }
+
+    it 'should ask lists by the answers that mean a listing, each service with a list of its own' do
+      expect(subject.screening_lists).to eq ['zen.spamhaus.org=127.0.0.[2..11]*2', 'bl.spamcop.net=127.0.0.2', 'psbl.surriel.com=127.0.0.2']
+      subject.screening_lists << 'bl.example.net'
+      expect(CloudModel::Services::Mail.new.screening_lists.size).to eq 3
+    end
+
+    it 'should take block lists in the notation of Postfix and nothing else' do
+      subject.screening_lists = ['key123.zen.dq.spamhaus.net=127.0.0.[2..11]*2', 'bl.example.net', 'list.example.org=127.0.0.2', 'good.example.org*-1']
+      subject.valid?
+      expect(subject.errors[:screening_lists]).to be_empty
+      subject.screening_lists = ['bl.example.net, permit', 'bl.example.org']
+      subject.valid?
+      expect(subject.errors[:screening_lists]).to eq ['holds what is no block list: bl.example.net, permit']
+    end
+
+    it 'should follow DANE with a resolver of its own only, and check nothing on the way to a relay' do
+      expect(subject.verify_tls?).to eq true
+      expect(subject.dane?).to eq true
+      subject.local_resolver = false
+      expect(subject.verify_tls?).to eq true
+      expect(subject.dane?).to eq false
+      subject.local_resolver = true
+      subject.relay_host = '[relay.example.net]:587'
+      expect(subject.verify_tls?).to eq false
+      expect(subject.dane?).to eq false
+    end
+
+    it 'should ask the resolver of the guest first and keep the configured ones behind it' do
+      allow(CloudModel.config).to receive(:dns_servers).and_return %w[192.0.2.53 198.51.100.53]
+      expect(subject.resolv_conf.lines.reject { |line| line.start_with?('#') }).to eq ["nameserver 127.0.0.1\n", "nameserver 192.0.2.53\n", "nameserver 198.51.100.53\n", "options edns0 trust-ad timeout:2\n"]
     end
   end
 end

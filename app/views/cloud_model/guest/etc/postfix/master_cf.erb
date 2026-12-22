@@ -2,7 +2,15 @@
 # ==========================================================================
 # service type  private unpriv  chroot  wakeup  maxproc command + args
 # ==========================================================================
+<% if model.screening -%>
+# Port 25 belongs to the doorkeeper, which hands on who passed.
+smtp      inet  n       -       y       -       1       postscreen
+smtpd     pass  -       -       y       -       -       smtpd
+dnsblog   unix  -       -       y       -       0       dnsblog
+tlsproxy  unix  -       -       y       -       0       tlsproxy
+<% else -%>
 smtp      inet  n       -       y       -       -       smtpd
+<% end -%>
 # Submission: TLS and a login first; a client sends under its own addresses
 # only (sender_login) and may then send anywhere.
 submission inet n       -       y       -       -       smtpd

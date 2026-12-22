@@ -66,6 +66,8 @@ module CloudModel
         list = %w[dovecot postfix]
         list += %w[redis-server rspamd] if spam_filter
         list += %w[clamav-freshclam clamav-daemon] if spam_filter && virus_scan
+        list << 'unbound' if local_resolver
+        list << 'postfix-mta-sts-resolver' if verify_tls?
         list << 'fail2ban' if login_ban
         list
       end

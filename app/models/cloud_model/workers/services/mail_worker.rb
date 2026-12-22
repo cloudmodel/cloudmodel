@@ -16,7 +16,7 @@ module CloudModel
         # Postfix lookup tables, compiled with postmap after rendering.
         TABLES = %w[vmailbox virtual sender_login].freeze
         # rspamd settings below /etc/rspamd/local.d.
-        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf].freeze
+        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf options.inc].freeze
 
         def write_config
           comment_sub_step "Config mail server #{@model.effective_hostname} (#{@model.domains.size} domains, #{@model.mailboxes.size} mailboxes)"
@@ -59,6 +59,7 @@ module CloudModel
           write_certificate
           upload_to_guest @model.oauth2_ca.to_s, CloudModel::Services::Mail::OAUTH2_CA_PATH, "0644" if @model.oauth2? && @model.oauth2_ca.present?
           write_filter_config if @model.spam_filter
+          write_network
           # what the web server of the guest answers for the mail service
           render_to_guest "/cloud_model/guest/etc/nginx/server.d/mail.conf", CloudModel::Services::Mail::WEB_CONFIG, 0644, locals if @model.web_answers?
           if @model.login_ban
@@ -118,6 +119,26 @@ module CloudModel
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-probe.service", "/etc/systemd/system/mail-probe.service", 0644, locals
           render_to_guest "/cloud_model/guest/etc/systemd/system/mail-probe.timer", "/etc/systemd/system/mail-probe.timer", 0644, locals
           chroot! @guest.deploy_path, "mkdir -p #{monitoring::PROBE_DIR} && chown nobody:nogroup #{monitoring::PROBE_DIR}", "Failed to make the directory of the delivery probe"
+        end
+
+        # The resolver of the guest and the daemon that looks up the TLS
+        # policies of other domains: packages the template does not carry.
+        # The resolver configuration is written after everything is
+        # installed, since the resolver does not run during the deploy.
+        def write_network
+          mail = CloudModel::Services::Mail
+          packages = []
+          packages << 'unbound' if @model.local_resolver
+          packages << 'postfix-mta-sts-resolver' if @model.verify_tls?
+          return if packages.empty?
+
+          chroot! @guest.deploy_path, "dpkg -s #{packages.join(' ')} >/dev/null 2>&1 || (export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y #{packages.join(' ')})", "Failed to install #{packages.join(' and ')}"
+          return unless @model.local_resolver
+
+          render_to_guest "/cloud_model/guest/etc/unbound/unbound.conf.d/mail.conf", mail::RESOLVER_CONFIG, 0644, guest: @guest, model: @model
+          # may be a link into a directory that is not there in the guest
+          chroot! @guest.deploy_path, "rm -f /etc/resolv.conf", "Failed to take out the old resolver configuration"
+          upload_to_guest @model.resolv_conf, "/etc/resolv.conf", "0644"
         end
 
         # Reports of other servers about the mail of the domains: the

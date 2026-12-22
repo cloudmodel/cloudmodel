@@ -137,6 +137,36 @@ describe CloudModel::Workers::Services::MailWorker do
       subject.write_config
     end
 
+    it 'should install the resolver and the daemon of the TLS policies where the template has none' do
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /\Adpkg -s unbound postfix-mta-sts-resolver .*apt-get install -y unbound postfix-mta-sts-resolver\)\z/, anything)
+      subject.write_config
+    end
+
+    it 'should make the resolver of the guest the one that is asked, after everything is installed' do
+      allow(CloudModel.config).to receive(:dns_servers).and_return %w[192.0.2.53]
+      expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/unbound/unbound.conf.d/mail.conf', '/etc/unbound/unbound.conf.d/mail.conf', 0644, { guest: guest, model: model })
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /apt-get install -y unbound/, anything).ordered
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'rm -f /etc/resolv.conf', anything).ordered
+      expect(subject).to receive(:upload_to_guest).with(/^nameserver 127\.0\.0\.1\nnameserver 192\.0\.2\.53\noptions /, '/etc/resolv.conf', '0644')
+      subject.write_config
+    end
+
+    it 'should leave the resolver configuration alone without a resolver of its own' do
+      model.local_resolver = false
+      expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /apt-get install -y postfix-mta-sts-resolver\)\z/, anything)
+      expect(subject).not_to receive(:chroot!).with(anything, 'rm -f /etc/resolv.conf', anything)
+      expect(subject).not_to receive(:upload_to_guest).with(anything, '/etc/resolv.conf', anything)
+      expect(subject).not_to receive(:render_to_guest).with(%r{unbound}, any_args)
+      subject.write_config
+    end
+
+    it 'should install neither where both are off' do
+      model.local_resolver = false
+      model.verify_tls = false
+      expect(subject).not_to receive(:chroot!).with(anything, /unbound|mta-sts/, anything)
+      subject.write_config
+    end
+
     it 'should hand the mailbox directory to its user' do
       expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'mkdir -p /var/vmail && chown vmail:vmail /var/vmail && chmod 750 /var/vmail', anything)
       subject.write_config
@@ -394,7 +424,7 @@ describe CloudModel::Workers::Services::MailWorker do
     it 'should enable every unit of the service' do
       allow(subject).to receive(:comment_sub_step)
       allow(subject).to receive(:chroot!)
-      %w[dovecot postfix redis-server rspamd fail2ban].each do |unit|
+      %w[dovecot postfix redis-server rspamd unbound postfix-mta-sts-resolver fail2ban].each do |unit|
         expect(host).to receive(:exec).with("ln -sf /lib/systemd/system/#{unit}.service /var/lib/lxc/test/rootfs/etc/systemd/system/multi-user.target.wants/")
       end
       subject.auto_start

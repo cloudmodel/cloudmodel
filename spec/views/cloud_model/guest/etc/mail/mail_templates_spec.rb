@@ -531,7 +531,74 @@ RSpec.describe 'mail guest templates', type: :view do
       end
       expect(conf[/^submission inet.*?(?=^\w)/m]).to include '-o smtpd_tls_security_level=encrypt'
       expect(conf[/^submissions inet.*?(?=^\w)/m]).to include '-o smtpd_tls_wrappermode=yes'
+      expect(conf).to match(/^smtp      inet  n       -       y       -       1       postscreen\nsmtpd     pass /)
+    end
+
+    it 'gives port 25 to the doorkeeper, with its helpers' do
+      conf = render_template('postfix/master_cf')
+      expect(conf).to match(/^dnsblog   unix .* dnsblog$/)
+      expect(conf).to match(/^tlsproxy  unix .* tlsproxy$/)
+      expect(conf).not_to match(/^smtp      inet .* smtpd$/)
+    end
+
+    it 'gives port 25 to the mail process itself without the screening' do
+      model.screening = false
+      conf = render_template('postfix/master_cf')
       expect(conf).to match(/^smtp      inet  n       -       y       -       -       smtpd\n#/)
+      expect(conf).not_to match(/postscreen|dnsblog|tlsproxy/)
+    end
+  end
+
+  describe 'network' do
+    it 'screens port 25 by greeting and block lists' do
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include "postscreen_access_list = permit_mynetworks\npostscreen_greet_action = enforce\n"
+      expect(conf).to include "postscreen_dnsbl_sites = zen.spamhaus.org=127.0.0.[2..11]*2, bl.spamcop.net=127.0.0.2, psbl.surriel.com=127.0.0.2\npostscreen_dnsbl_threshold = 2\npostscreen_dnsbl_action = enforce\n"
+    end
+
+    it 'screens by the greeting alone without lists, and not at all when off' do
+      model.screening_lists = []
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include 'postscreen_greet_action = enforce'
+      expect(conf).not_to include 'postscreen_dnsbl'
+      model.screening = false
+      expect(render_template('postfix/main_cf')).not_to include 'postscreen'
+    end
+
+    it 'checks the servers mail goes to by DANE and by their TLS policy' do
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include "smtp_dns_support_level = dnssec\nsmtp_tls_security_level = dane\n"
+      expect(conf).to include 'smtp_tls_policy_maps = socketmap:inet:127.0.0.1:8461:postfix'
+      expect(conf).not_to include 'smtp_tls_security_level = may'
+    end
+
+    it 'follows no DANE without a resolver of its own' do
+      model.local_resolver = false
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include 'smtp_tls_security_level = may'
+      expect(conf).not_to include 'dnssec'
+      expect(conf).to include 'smtp_tls_policy_maps'
+    end
+
+    it 'checks nothing when told so or on the way to a relay' do
+      model.verify_tls = false
+      conf = render_template('postfix/main_cf')
+      expect(conf).to include 'smtp_tls_security_level = may'
+      expect(conf).not_to match(/dnssec|smtp_tls_policy_maps/)
+      model.verify_tls = true
+      model.relay_host = '[relay.example.net]:587'
+      expect(render_template('postfix/main_cf')).not_to match(/dnssec|smtp_tls_policy_maps/)
+    end
+
+    it 'lets the filter ask the resolver of the guest and no other' do
+      expect(render_template('rspamd/local_d/options_inc')).to include %(dns {\n  nameserver = ["127.0.0.1"];\n})
+      model.local_resolver = false
+      expect(render_template('rspamd/local_d/options_inc')).not_to include 'nameserver'
+    end
+
+    it 'lets the resolver answer the guest only' do
+      conf = render_template('unbound/unbound_conf_d/mail_conf')
+      expect(conf).to include "  interface: 127.0.0.1\n  access-control: 127.0.0.0/8 allow\n"
     end
   end
 

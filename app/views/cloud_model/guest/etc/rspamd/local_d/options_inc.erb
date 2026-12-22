@@ -1,0 +1,8 @@
+# Written by the deploy; changes made here are lost with the next one.
+<% if model.local_resolver -%>
+# The filter asks the resolver of the guest and no other: block lists
+# refuse the big public resolvers, and a refusal looks like no listing.
+dns {
+  nameserver = ["127.0.0.1"];
+}
+<% end -%>

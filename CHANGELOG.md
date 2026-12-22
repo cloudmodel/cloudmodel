@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A mail service looks at the network around it** (three switches, all on
+  by default, so a redeploy of an existing mail guest changes it):
+  `local_resolver` gives the guest a resolver of its own (unbound) that
+  checks DNSSEC and is asked first; the filter asks it alone, so block
+  lists answer again where they refused a public resolver. `screening`
+  puts Postfix's postscreen in front of port 25: clients that talk before
+  the greeting and clients on `screening_lists` are refused before a mail
+  process is spent on them. `verify_tls` checks the servers mail is
+  delivered to, by DANE (with the resolver) and by the TLS policy of their
+  domain (MTA-STS, `postfix-mta-sts-resolver`). The deploy installs the two
+  packages where the template has none; both daemons are among the units
+  the monitoring watches.
 - **A mail service can publish a TLS policy and let mail programs find
   their settings** (`tls_policy`: `testing` or `enforce`, off by default;
   `client_setup`, off by default). The policy (MTA-STS) tells other
