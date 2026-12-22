@@ -101,6 +101,39 @@ describe CloudModel::Services::Mail do
     end
   end
 
+  describe 'send limit' do
+    it { expect(subject).to have_field(:send_limit).of_type(Integer).with_default_value_of 500 }
+    it { expect(subject.send_limit?).to eq true }
+
+    it 'should be no limit at 0, without a number and without the filter' do
+      subject.send_limit = 0
+      expect(subject.send_limit?).to eq false
+      subject.send_limit = nil
+      expect(subject.send_limit?).to eq false
+      expect(subject).to be_valid
+      subject.send_limit = 500
+      subject.spam_filter = false
+      expect(subject.send_limit?).to eq false
+    end
+
+    it 'should refuse a limit below 0 and one that is no whole number' do
+      [-1, 1.5].each do |limit|
+        subject.send_limit = limit
+        expect(subject).not_to be_valid, limit.to_s
+      end
+    end
+  end
+
+  describe 'junk learning' do
+    it { expect(subject).to have_field(:junk_learning).of_type(Mongoid::Boolean).with_default_value_of true }
+    it { expect(subject.junk_learning?).to eq true }
+
+    it 'should need the filter' do
+      subject.spam_filter = false
+      expect(subject.junk_learning?).to eq false
+    end
+  end
+
   describe 'folders that keep their mail for a time' do
     it 'are not cleared unless asked for' do
       expect(subject.folder_retention).to eq false

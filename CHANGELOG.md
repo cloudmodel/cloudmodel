@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Mail service limits how much a login sends** (`send_limit`, 500
+  recipients an hour by default, 0 for none): what goes beyond is turned
+  away for the moment, so that a login in the wrong hands cannot send
+  without end. Mail from outside is not counted.
+- **Mail filter learns from what users move** (`junk_learning`, on by
+  default): a mail moved into the Junk folder is shown to the filter as
+  junk, one moved out of it (other than into the trash) as wanted. This
+  works from every mail program, as it is Dovecot that sees the move.
 - **Mail service with the virus scan no longer shows a failed unit**: the
   distribution enables a daily one-shot signature update
   (`clamav-freshclam-once`) beside the updater daemon, which fails while

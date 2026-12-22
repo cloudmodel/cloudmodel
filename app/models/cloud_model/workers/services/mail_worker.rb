@@ -16,7 +16,7 @@ module CloudModel
         # Postfix lookup tables, compiled with postmap after rendering.
         TABLES = %w[vmailbox virtual sender_login].freeze
         # rspamd settings below /etc/rspamd/local.d.
-        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf].freeze
+        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf].freeze
 
         def write_config
           comment_sub_step "Config mail server #{@model.effective_hostname} (#{@model.domains.size} domains, #{@model.mailboxes.size} mailboxes)"
@@ -191,6 +191,24 @@ module CloudModel
 
           render_to_guest "/cloud_model/guest/etc/dovecot/sieve/spam.sieve", "/etc/dovecot/sieve/spam.sieve", 0644, locals
           chroot! @guest.deploy_path, "sievec /etc/dovecot/sieve/spam.sieve", "Failed to compile the junk rule"
+          write_junk_learning if @model.junk_learning?
+        end
+
+        # The filter learns from what users move: two rules Dovecot runs on
+        # a move into or out of the Junk folder, and the programs they hand
+        # the mail to. The rules are compiled here, with the extensions only
+        # rules of the administrator may use: the user that runs them cannot
+        # write next to them.
+        def write_junk_learning
+          mail = CloudModel::Services::Mail
+          locals = { guest: @guest, model: @model }
+          mail::LEARN_SCRIPTS.each do |name, command|
+            render_to_guest "/cloud_model/guest/etc/dovecot/sieve/#{name}.sieve", "#{mail::SIEVE_DIR}/#{name}.sieve", 0644, locals
+            # never in the way of the move: what the filter answers is not the user's business
+            upload_to_guest "#!/bin/sh\n/usr/bin/rspamc -t 20 #{command} >/dev/null 2>&1\nexit 0\n", "#{mail::SIEVE_BIN_DIR}/#{name}", "0755"
+          end
+          sievec = "sievec -P sieve_imapsieve -P sieve_extprograms -x '+vnd.dovecot.pipe +vnd.dovecot.environment'"
+          chroot! @guest.deploy_path, mail::LEARN_SCRIPTS.keys.map { |name| "#{sievec} #{mail::SIEVE_DIR}/#{name}.sieve" }.join(' && '), "Failed to compile the rules the filter learns by"
         end
 
         # The key is readable by root only; both daemons open it before they

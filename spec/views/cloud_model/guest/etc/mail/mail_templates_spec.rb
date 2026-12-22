@@ -268,6 +268,46 @@ RSpec.describe 'mail guest templates', type: :view do
     end
   end
 
+  describe 'the send limit' do
+    it 'lets a login send to so many recipients within an hour' do
+      model.send_limit = 200
+      conf = render_template('rspamd/local_d/ratelimit_conf')
+      expect(conf).to match(/rates \{\n  user = \{\n    bucket = \{\n      burst = 200;\n      rate = "200 \/ 1h";/)
+    end
+
+    it 'is switched off at 0' do
+      model.send_limit = 0
+      expect(render_template('rspamd/local_d/ratelimit_conf')).to end_with "enabled = false;\n"
+    end
+  end
+
+  describe 'junk learning' do
+    it 'runs a rule on a move into Junk and one on a move out of it, with programs only the administrator set up' do
+      conf = render_template('dovecot/dovecot_conf')
+      expect(conf).to match(/protocol imap \{\n  mail_plugins \{\n    imap_sieve = yes\n/)
+      expect(conf).to match(/sieve_plugins \{\n  sieve_imapsieve = yes\n  sieve_extprograms = yes\n\}/)
+      expect(conf).to match(/sieve_global_extensions \{\n  vnd.dovecot.pipe = yes\n  vnd.dovecot.environment = yes\n\}/)
+      expect(conf).to include "sieve_pipe_bin_dir = /etc/dovecot/sieve/bin\n"
+      expect(conf).to match(/^mailbox Junk \{\n  sieve_script learn-junk \{\n    type = before\n    cause = copy\n    path = \/etc\/dovecot\/sieve\/learn-junk.sieve\n/)
+      expect(conf).to match(/^imapsieve_from Junk \{\n  sieve_script learn-ham \{\n    type = before\n    cause = copy\n    path = \/etc\/dovecot\/sieve\/learn-ham.sieve\n/)
+    end
+
+    it 'is left out when the filter is not to learn, and without the filter' do
+      model.junk_learning = false
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'imap_sieve'
+      model.junk_learning = true
+      model.spam_filter = false
+      expect(render_template('dovecot/dovecot_conf')).not_to include 'imap_sieve'
+    end
+
+    it 'learns junk from every move into Junk, and wanted mail from a move out of it that is not into the trash' do
+      junk = render_template('dovecot/sieve/learn-junk_sieve')
+      expect(junk).to include 'pipe :copy "learn-junk";'
+      ham = render_template('dovecot/sieve/learn-ham_sieve')
+      expect(ham).to match(/if string "\$\{mailbox\}" "Trash" \{\n  stop;\n\}\npipe :copy "learn-ham";/)
+    end
+  end
+
   describe 'users' do
     it 'lists every mailbox with its home and a password field' do
       lines = render_template('dovecot/users').lines.map(&:chomp)

@@ -37,6 +37,13 @@ module CloudModel
     # the greylist) lives in a Redis of the guest and starts anew with every
     # deploy unless `/var/lib/redis` is a data volume.
     #
+    # A login may send to {#send_limit} recipients within an hour; what goes
+    # beyond is turned away for the moment ("try again later"), so that a
+    # login in the wrong hands cannot send without end. With
+    # {#junk_learning} the filter learns from the users: a mail somebody
+    # moves into the Junk folder is shown to it as junk, one moved out of it
+    # (other than into the trash) as wanted.
+    #
     # Rules of the users ({#user_rules}, off by default): everybody may keep
     # Sieve scripts for the own mailbox (filing, an absence note), stored
     # next to the mail and run when mail is delivered, after the junk rule.
@@ -117,6 +124,18 @@ module CloudModel
       # @!attribute [rw] virus_scan
       #   @return [Boolean] show attachments to ClamAV; a message with a virus is refused
       field :virus_scan, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] send_limit
+      #   @return [Integer, nil] how many recipients a login may send to
+      #     within an hour, so that a login in the wrong hands cannot send
+      #     without end; 0 or nil for no limit. Needs the filter.
+      field :send_limit, type: Integer, default: 500
+
+      # @!attribute [rw] junk_learning
+      #   @return [Boolean] let the filter learn from what users do: a mail
+      #     moved into the Junk folder is junk, one moved out of it (not
+      #     into the trash) is not. Needs the filter.
+      field :junk_learning, type: Mongoid::Boolean, default: true
 
       # @!attribute [rw] user_rules
       #   @return [Boolean] let users keep Sieve scripts of their own and
@@ -221,6 +240,12 @@ module CloudModel
       # Port rspamd takes mail from Postfix on (milter), on localhost.
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
+      # Learning from what users move: the rules Dovecot runs when a mail
+      # is moved into or out of the Junk folder, and the programs they
+      # hand the mail to.
+      SIEVE_DIR = '/etc/dovecot/sieve'.freeze
+      SIEVE_BIN_DIR = "#{SIEVE_DIR}/bin".freeze
+      LEARN_SCRIPTS = { 'learn-junk' => 'learn_spam', 'learn-ham' => 'learn_ham' }.freeze
 
       # The directory export in the guest: script, its settings, the token,
       # the fixed lists as rendered at deploy, and the last good export
@@ -327,6 +352,7 @@ module CloudModel
       validates :notice_url, format: { with: %r{\Ahttps://[^\s"\\{}#]+\z} }, allow_blank: true
       validates :relay_host, format: { with: RELAY_HOST_FORMAT }, allow_blank: true
       validates :message_size_limit, numericality: { only_integer: true, greater_than: 0 }
+      validates :send_limit, numericality: { only_integer: true, greater_than_or_equal_to: 0 }, allow_nil: true
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
       validates :spam_junk_score, numericality: { greater_than: 0 }
       validates :spam_reject_score, numericality: { greater_than: 0 }
@@ -373,6 +399,16 @@ module CloudModel
       # @return [Boolean] whether clients can log in with an OAuth 2 token
       def oauth2?
         oauth2_introspection_url.present?
+      end
+
+      # @return [Boolean] whether logins are limited in how much they send
+      def send_limit?
+        spam_filter && send_limit.to_i > 0
+      end
+
+      # @return [Boolean] whether the filter learns from what users move
+      def junk_learning?
+        spam_filter && junk_learning
       end
 
       # Whether the guest takes mailboxes, addresses and aliases from a

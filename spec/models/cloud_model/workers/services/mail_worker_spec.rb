@@ -197,7 +197,7 @@ describe CloudModel::Workers::Services::MailWorker do
 
       it 'should render the rspamd settings' do
         locals = { guest: guest, model: model }
-        %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf].each do |file|
+        %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf].each do |file|
           expect(subject).to receive(:render_to_guest).with("/cloud_model/guest/etc/rspamd/local.d/#{file}", "/etc/rspamd/local.d/#{file}", 0644, locals)
         end
         subject.write_config
@@ -232,6 +232,24 @@ describe CloudModel::Workers::Services::MailWorker do
         allow(model).to receive(:save).and_return false
         expect(subject).not_to receive(:upload_to_guest).with(key, anything, anything)
         expect { subject.write_config }.to raise_error(/Could not store the generated DKIM keys/)
+      end
+
+      it 'should put the rules the filter learns by in place, with their programs, and compile them as rules of the administrator' do
+        locals = { guest: guest, model: model }
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/sieve/learn-junk.sieve', '/etc/dovecot/sieve/learn-junk.sieve', 0644, locals)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/sieve/learn-ham.sieve', '/etc/dovecot/sieve/learn-ham.sieve', 0644, locals)
+        expect(subject).to receive(:upload_to_guest).with("#!/bin/sh\n/usr/bin/rspamc -t 20 learn_spam >/dev/null 2>&1\nexit 0\n", '/etc/dovecot/sieve/bin/learn-junk', '0755')
+        expect(subject).to receive(:upload_to_guest).with("#!/bin/sh\n/usr/bin/rspamc -t 20 learn_ham >/dev/null 2>&1\nexit 0\n", '/etc/dovecot/sieve/bin/learn-ham', '0755')
+        sievec = "sievec -P sieve_imapsieve -P sieve_extprograms -x '+vnd.dovecot.pipe +vnd.dovecot.environment'"
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "#{sievec} /etc/dovecot/sieve/learn-junk.sieve && #{sievec} /etc/dovecot/sieve/learn-ham.sieve", anything)
+        subject.write_config
+      end
+
+      it 'should put no learning rules in place when the filter is not to learn from the users' do
+        model.junk_learning = false
+        expect(subject).not_to receive(:render_to_guest).with(%r{sieve/learn-}, any_args)
+        expect(subject).not_to receive(:chroot!).with(anything, /learn-/, anything)
+        subject.write_config
       end
 
       it 'should leave the one-shot signature update of the distribution alone without the virus scan' do

@@ -162,6 +162,40 @@ sieve_script spam {
   precedence = 20
 }
 <% end -%>
+<% if model.junk_learning? -%>
+
+# The filter learns from what users do: a mail moved into Junk is shown to
+# it as junk, one moved out of Junk (not into the trash) as wanted. Only a
+# move or a copy by a mail program counts, not what the junk rule files.
+protocol imap {
+  mail_plugins {
+    imap_sieve = yes
+  }
+}
+sieve_plugins {
+  sieve_imapsieve = yes
+  sieve_extprograms = yes
+}
+sieve_global_extensions {
+  vnd.dovecot.pipe = yes
+  vnd.dovecot.environment = yes
+}
+sieve_pipe_bin_dir = <%= CloudModel::Services::Mail::SIEVE_BIN_DIR %>
+mailbox Junk {
+  sieve_script learn-junk {
+    type = before
+    cause = copy
+    path = <%= CloudModel::Services::Mail::SIEVE_DIR %>/learn-junk.sieve
+  }
+}
+imapsieve_from Junk {
+  sieve_script learn-ham {
+    type = before
+    cause = copy
+    path = <%= CloudModel::Services::Mail::SIEVE_DIR %>/learn-ham.sieve
+  }
+}
+<% end -%>
 <% if model.user_rules -%>
 
 # The rules of a user lie next to the mail and run after the ones above.

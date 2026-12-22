@@ -1,0 +1,5 @@
+# Written by the deploy. Runs when a mail is moved or copied into the Junk
+# folder: the filter learns it as junk.
+require ["vnd.dovecot.pipe", "copy", "imapsieve"];
+
+pipe :copy "learn-junk";

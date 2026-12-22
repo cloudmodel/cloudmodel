@@ -1,0 +1,15 @@
+# Written by the deploy. How many recipients a login may send to within an
+# hour; beyond that its mail is turned away for the moment. Mail that comes
+# in from outside is not counted.
+<% if model.send_limit? -%>
+rates {
+  user = {
+    bucket = {
+      burst = <%= model.send_limit.to_i %>;
+      rate = "<%= model.send_limit.to_i %> / 1h";
+    }
+  }
+}
+<% else -%>
+enabled = false;
+<% end -%>
