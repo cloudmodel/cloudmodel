@@ -74,7 +74,8 @@ describe CloudModel::Services::Nginx do
         "/usr/bin/lxc exec web-1 -- sh -c zcat\\ -f\\ /var/log/nginx/access.log\\*\\ 2\\>/dev/null\\ \\|\\ tail\\ -n\\ 1000000", quiet: true
       ).and_return [true, log]
 
-      expect(subject.collect_access_statistics!(now: now)).to eq [Date.new(2026, 12, 6), Date.new(2026, 12, 7)]
+      # the trap clients of a day are only kept while they are young enough
+      Timecop.freeze(now) { expect(subject.collect_access_statistics!(now: now)).to eq [Date.new(2026, 12, 6), Date.new(2026, 12, 7)] }
 
       yesterday, today = CloudModel::AccessStatistic.for_services([subject]).order(date: 1).to_a
       expect(yesterday.attributes.values_at('requests', 'visits', 'page_views', 'complete')).to eq [2, 1, 1, true]
