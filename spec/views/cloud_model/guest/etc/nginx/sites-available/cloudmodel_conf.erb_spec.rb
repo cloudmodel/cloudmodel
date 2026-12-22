@@ -25,6 +25,30 @@ RSpec.describe 'cloud_model/guest/etc/nginx/sites-available/cloudmodel_conf', ty
     expect(rendered).to match(/^\s*client_max_body_size\s+0;$/)
   end
 
+  it 'sends no name on by default' do
+    render_conf
+
+    expect(rendered).not_to include '$host ='
+  end
+
+  it 'sends the names the site had on to the name of the guest, over TLS only and with path and query' do
+    model.redirected_hostnames = %w[old.example.com]
+    model.ssl_enforce = true
+    render_conf
+
+    expect(rendered.scan(/if \(\$host = old\.example\.com\) \{\n\s+return\s+301 https:\/\/www\.example\.com\$request_uri;\n\s+\}/).size).to eq 1
+    plain = rendered[/server \{\n\s+listen\s+80;.*?\n\}\n/m]
+    expect(plain).not_to include '$host ='
+  end
+
+  it 'names the port where TLS is not on 443' do
+    model.redirected_hostnames = %w[old.example.com]
+    model.ssl_port = 8443
+    render_conf
+
+    expect(rendered).to include 'return                      301 https://www.example.com:8443$request_uri;'
+  end
+
   it 'renders the TLS listener without HTTP/2 when the option is off' do
     model.http2 = false
     render_conf

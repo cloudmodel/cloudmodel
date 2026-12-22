@@ -46,6 +46,14 @@ module CloudModel
       # to https: for clients that fetch over http and do not follow a switch
       # to https (XML validators loading schemas).
       field :ssl_enforce_exceptions, type: Array, default: []
+      # Further names of the guest that are no longer the site's: a request
+      # for one over TLS is sent on to the name of the guest (301, path and
+      # query kept). For a site that moved to a new name while the old one
+      # still has to lead somewhere; the certificate has to hold both.
+      # Names not listed here keep being served as the site itself.
+      field :redirected_hostnames, type: Array, default: []
+      before_validation :normalize_redirected_hostnames
+      validate :redirected_hostnames_are_further_names
       before_validation :normalize_ssl_enforce_exceptions
       validate :ssl_enforce_exceptions_are_paths
       # Content types nginx's mime.types lacks, extension => type (e.g.
@@ -137,7 +145,7 @@ module CloudModel
         passenger_root_query_params
         basic_auth_supported basic_auth_realm basic_auth_private_network_bypass
         static_spa_fallback static_error_page_prefixes
-        ssl_enforce_exceptions additional_mime_types
+        ssl_enforce_exceptions additional_mime_types redirected_hostnames
       ).freeze
 
       # Passenger support
@@ -725,6 +733,36 @@ module CloudModel
       # @return [String] the prefixes as the form shows them
       def ssl_enforce_exceptions_string
         Array(ssl_enforce_exceptions).join(', ')
+      end
+
+      # Accepts "old.example.com, older.example.com".
+      # @param value [String]
+      def redirected_hostnames_string= value
+        self.redirected_hostnames = value.to_s.split(/[\s,]+/)
+      end
+
+      # @return [String] the names as the form shows them
+      def redirected_hostnames_string
+        Array(redirected_hostnames).join(', ')
+      end
+
+      def normalize_redirected_hostnames
+        self.redirected_hostnames = Array(redirected_hostnames).map { |name| name.to_s.strip.downcase }.reject(&:blank?).uniq
+      end
+
+      # The names go into the configuration as they are: only what is a
+      # host name, and only names the guest carries beside its own.
+      def redirected_hostnames_are_further_names
+        names = Array(redirected_hostnames)
+        return if names.empty?
+
+        bad = names.reject { |name| name.match?(/\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+\z/) }
+        return errors.add(:redirected_hostnames, "holds what is no host name: #{bad.join(', ')}") if bad.any?
+        return errors.add(:redirected_hostnames, 'needs TLS: the names are sent on over https') unless ssl_supported?
+
+        further = Array(guest&.external_alt_names).map { |name| name.to_s.downcase }
+        foreign = names - further
+        errors.add :redirected_hostnames, "holds what is no further name of the guest: #{foreign.join(', ')}" if guest && foreign.any?
       end
 
       def normalize_ssl_enforce_exceptions

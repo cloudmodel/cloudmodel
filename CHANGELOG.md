@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **An Nginx service sends old names on** (`redirected_hostnames`): a request
+  over TLS for one of these further names of the guest gets a 301 to the
+  name of the guest, path and query kept; the other names keep being served
+  as the site. Goes live with a config sync.
+
 - **A mail service can use the Let's Encrypt certificate of its guest**
   (`ssl_certbot`): Postfix and Dovecot start with a self-signed certificate
   and get the one certbot keeps for the web server of the guest — at boot,

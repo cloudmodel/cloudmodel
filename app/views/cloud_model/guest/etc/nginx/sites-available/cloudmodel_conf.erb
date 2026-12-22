@@ -74,6 +74,15 @@ server {
 <%- end -%>
 <%- else -%>
   root                          <%= model.www_root %>/current/public/;
+<%- if protocol == :https -%>
+<%- Array(model.redirected_hostnames).each do |name| -%>
+
+  # A name the site had: sent on to the name of the guest
+  if ($host = <%= name %>) {
+    return                      301 https://<%= guest.external_hostname %><%= ":#{model.ssl_port}" unless model.ssl_port.to_i == 443 %>$request_uri;
+  }
+<%- end -%>
+<%- end -%>
 
   add_header Referrer-Policy "same-origin" always;
   add_header X-Content-Type-Options "nosniff" always;

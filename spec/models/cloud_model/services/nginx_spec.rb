@@ -58,6 +58,45 @@ describe CloudModel::Services::Nginx do
     end
   end
 
+  describe 'redirected host names' do
+    let(:rh_guest) { CloudModel::Guest.new name: 'web06', external_alt_names: %w[old.example.com Older.example.com] }
+    subject { CloudModel::Services::Nginx.new ssl_supported: true, ssl_certbot: true }
+
+    before { allow(subject).to receive(:guest).and_return rh_guest }
+
+    it { expect(subject).to have_field(:redirected_hostnames).of_type(Array).with_default_value_of([]) }
+
+    it 'takes them as text, in lower case, and goes live with a sync' do
+      subject.redirected_hostnames_string = "Old.example.com,\n older.example.com old.example.com"
+      subject.valid?
+      expect(subject.errors[:redirected_hostnames]).to be_empty
+      expect(subject.redirected_hostnames).to eq %w[old.example.com older.example.com]
+      expect(subject.redirected_hostnames_string).to eq 'old.example.com, older.example.com'
+      expect(CloudModel::Services::Nginx::LIVE_SYNCABLE_ATTRIBUTES).to include 'redirected_hostnames'
+    end
+
+    it 'refuses what is no host name, since the names go into the configuration' do
+      ['old.example.com;', 'a b', '$host', 'x) { return 200', 'localhost', '-a.example.com'].each do |name|
+        subject.redirected_hostnames = [name]
+        subject.valid?
+        expect(subject.errors[:redirected_hostnames]).to be_present, "expected #{name.inspect} to be rejected"
+      end
+    end
+
+    it 'refuses a name the guest does not carry beside its own' do
+      subject.redirected_hostnames = %w[other.example.com]
+      subject.valid?
+      expect(subject.errors[:redirected_hostnames]).to eq ['holds what is no further name of the guest: other.example.com']
+    end
+
+    it 'needs TLS' do
+      subject.ssl_supported = false
+      subject.redirected_hostnames = %w[old.example.com]
+      subject.valid?
+      expect(subject.errors[:redirected_hostnames]).to eq ['needs TLS: the names are sent on over https']
+    end
+  end
+
   describe 'additional MIME types' do
     it 'takes them as ext=type text' do
       subject.additional_mime_types_string = '.XSD=application/xml, rss=application/rss+xml'

@@ -158,6 +158,10 @@ An Nginx service with `access_statistics` on is counted by the monitoring: `Ngin
 
 Two collections: `AccessStatistic` (one per service and day, kept for good, sums only — never an address or a user agent) and `AccessProbe` (the trap clients with their address, dropped by a TTL index `config.access_probe_retention` after their day, 14 days by default). Showing them is the host application's part.
 
+### Names of a web server
+
+An Nginx service answers under the guest's name and all its further names alike (`server_name` only with Let's Encrypt, which asks for one certificate that holds them all). `redirected_hostnames` lists further names the site no longer has: the TLS server block sends a request for one on to the guest's name (`if ($host = …) { return 301 … }`, before any location, so nothing else is served under that name). Plain http is left alone — with `ssl_enforce` it goes to the guest's name anyway, and the ACME challenge has to be answered under every name. Names go into the configuration as written, so the validation takes host names only, and only further names of the guest. Never list a name something else is fetched under without following redirects (`mta-sts.<domain>`).
+
 ### DNS records of services
 
 A service says what the DNS has to hold beyond the address of its guest in `dns_records` (`:name`, `:type`, `:value`; the mail service its MX, SPF, DKIM and DMARC records and an SPF record for the host name it greets with). The deploy step "Publish DNS records" hands them to the publishers registered in `CloudModel::DnsRecords.publishers` (`lib/cloud_model/dns_records.rb`) — a DNS provider plugin registers one, the engine writes no DNS itself — and remembers what was written in `Guest#published_dns_records`, so a record no service asks for any more is taken out again, as are all of them when the guest is destroyed. A provider that refuses does not fail the deploy; `rake cloudmodel:guest:publish_dns_records` (`GUEST_ID=`, all guests without) repeats it and fails loudly.
