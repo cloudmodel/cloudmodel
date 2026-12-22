@@ -234,6 +234,17 @@ describe CloudModel::Workers::Services::MailWorker do
         expect { subject.write_config }.to raise_error(/Could not store the generated DKIM keys/)
       end
 
+      it 'should leave the one-shot signature update of the distribution alone without the virus scan' do
+        expect(subject).not_to receive(:chroot!).with(anything, /clamav-freshclam-once/, anything)
+        subject.write_config
+      end
+
+      it 'should switch off the one-shot signature update beside the updater daemon with the virus scan' do
+        model.virus_scan = true
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.service && ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.timer', anything)
+        subject.write_config
+      end
+
       it 'should render and compile the junk rule' do
         expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/dovecot/sieve/spam.sieve', '/etc/dovecot/sieve/spam.sieve', 0644, anything)
         expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', 'sievec /etc/dovecot/sieve/spam.sieve', anything)

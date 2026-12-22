@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mail service with the virus scan no longer shows a failed unit**: the
+  distribution enables a daily one-shot signature update
+  (`clamav-freshclam-once`) beside the updater daemon, which fails while
+  the daemon runs. The deploy masks that unit and its timer; the daemon
+  goes on updating the signatures.
 - **Mail service clears folders of old mail** (`folder_retention`): the
   owner of a mailbox says per folder for how many days it keeps its mail
   (an entry of the metadata of the inbox, see `Mail::RETENTION_ENTRY`); a

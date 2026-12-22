@@ -174,6 +174,13 @@ module CloudModel
             render_to_guest "/cloud_model/guest/etc/rspamd/local.d/#{file}", "/etc/rspamd/local.d/#{file}", 0644, locals
           end
 
+          if @model.virus_scan
+            # The updater daemon keeps the signatures fresh. The distribution
+            # enables a daily one-shot update beside it, which fails as long as
+            # the daemon holds the log: mask it, unit and timer.
+            chroot! @guest.deploy_path, "ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.service && ln -sf /dev/null /etc/systemd/system/clamav-freshclam-once.timer", "Failed to switch off the one-shot signature update"
+          end
+
           dkim_dir = CloudModel::Services::Mail::DKIM_DIR
           chroot! @guest.deploy_path, "rm -rf #{dkim_dir} && mkdir -p #{dkim_dir}", "Failed to reset the DKIM key directory"
           @model.domains.each do |domain|
