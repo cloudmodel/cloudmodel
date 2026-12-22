@@ -175,6 +175,26 @@ module CloudModel
       #     and `autodiscover.<domain>` with a certificate.
       field :client_setup, type: Mongoid::Boolean, default: false
 
+      # @!attribute [rw] extra_signatures
+      #   @return [Boolean] with {#virus_scan}: fetch signatures beyond the
+      #     official ones (Sanesecurity; fangfrisch keeps them fresh). They name phishing and fresh malware early and are
+      #     wrong more often: what only they find counts towards junk and
+      #     is not refused. Off by default: it makes the guest fetch from
+      #     third parties.
+      field :extra_signatures, type: Mongoid::Boolean, default: false
+
+      # @!attribute [rw] macro_alert
+      #   @return [Boolean] with {#virus_scan}: an Office document that
+      #     carries macros counts towards junk.
+      field :macro_alert, type: Mongoid::Boolean, default: true
+
+      # @!attribute [rw] blocked_attachments
+      #   @return [Array<String>] file extensions no mail may carry, as an
+      #     attachment or inside an archive: programs and scripts that run
+      #     on a double click. Such a mail is refused and the sender told
+      #     why. With the filter only; empty blocks nothing.
+      field :blocked_attachments, type: Array, default: -> { BLOCKED_ATTACHMENTS.dup }
+
       # @!attribute [rw] local_resolver
       #   @return [Boolean] run a resolver of its own in the guest (unbound)
       #     that asks the name servers itself and checks DNSSEC. Block lists
@@ -326,6 +346,16 @@ module CloudModel
       MILTER_PORT = 11332
       DKIM_KEY_BITS = 2048
       DMARC_POLICIES = %w[none quarantine reject].freeze
+      # What runs on a double click, on Windows mostly: no mail carries it.
+      BLOCKED_ATTACHMENTS = %w[ade adp apk appx bat cab chm cmd com cpl diagcab dll dmg exe hta img ins iso isp jar jnlp js jse lib lnk mde msc msi msix msp mst nsh pif ps1 scr sct shb sys vb vbe vbs vhd vhdx vxd wsc wsf wsh xll].freeze
+      EXTENSION_FORMAT = /\A[a-z0-9_-]{1,16}\z/
+      # scores of what the scanner finds beside viruses
+      EXTRA_SIGNATURE_SCORE = 6.0
+      MACRO_SCORE = 4.0
+      SIGNATURE_UPDATER_CONFIG = '/etc/fangfrisch.conf'.freeze
+      SIGNATURE_UPDATER_DIR = '/var/lib/fangfrisch'.freeze
+      FILTER_RULES = '/etc/rspamd/rspamd.local.lua'.freeze
+
       # Block lists asked about clients on port 25: one listing on the
       # first is enough, the others need each other.
       SCREENING_LISTS = ['zen.spamhaus.org=127.0.0.[2..11]*2', 'bl.spamcop.net=127.0.0.2', 'psbl.surriel.com=127.0.0.2'].freeze
@@ -469,6 +499,7 @@ module CloudModel
       validates :tls_policy, inclusion: { in: TLS_POLICIES }, allow_blank: true
       validate :web_answers_need_a_web_server
       validate :screening_lists_must_be_lists
+      validate :blocked_attachments_must_be_extensions
       validate :report_addresses_must_be_free
       validates :dkim_selector, format: { with: /\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\z/ }
       validates :spam_junk_score, numericality: { greater_than: 0 }
@@ -526,6 +557,28 @@ module CloudModel
       # @return [Boolean] whether the filter learns from what users move
       def junk_learning?
         spam_filter && junk_learning
+      end
+
+      # @return [Boolean] whether signatures beyond the official ones are fetched
+      def extra_signatures?
+        spam_filter && virus_scan && extra_signatures
+      end
+
+      # @return [Boolean] whether documents with macros count towards junk
+      def macro_alert?
+        spam_filter && virus_scan && macro_alert
+      end
+
+      # @return [Array<String>] the extensions no mail may carry, as the
+      #   filter compares them
+      def blocked_extensions
+        Array(blocked_attachments).map { |ext| ext.to_s.downcase.delete_prefix('.') }.reject(&:blank?).uniq
+      end
+
+      # @return [Array<String>] those of {#blocked_extensions} that are
+      #   extensions: only these are written into the rules of the filter
+      def blocked_extensions_for_rules
+        blocked_extensions.grep(EXTENSION_FORMAT)
       end
 
       # @return [Boolean] whether the TLS of servers mail goes to is checked
@@ -920,6 +973,11 @@ module CloudModel
         alias_targets.fetch(address, []).flat_map do |target|
           alias_targets.key?(target) ? resolve_alias(target, seen + [address]) : [target]
         end.uniq
+      end
+
+      def blocked_attachments_must_be_extensions
+        bad = blocked_extensions.reject { |ext| ext.match?(EXTENSION_FORMAT) }
+        errors.add :blocked_attachments, "holds what is no file extension: #{bad.join(', ')}" if bad.any?
       end
 
       def screening_lists_must_be_lists

@@ -5,10 +5,18 @@ clamav {
   symbol = "CLAM_VIRUS";
   servers = "/run/clamav/clamd.ctl";
   scan_mime_parts = true;
-  # a message with a virus is refused, whatever its score
-  action = "reject";
-  message = "Message refused: it carries a virus (${VIRUS})";
   log_clean = false;
+  # What the scanner finds is a virus (refused, force_actions.conf) unless
+  # its name says otherwise; the first line that fits gives the name. A
+  # document that carries macros counts towards junk. Signatures that are
+  # not the official ones: what they call malware is refused like a virus,
+  # everything else of theirs (phishing, junk) counts towards junk
+  # (groups.conf).
+  patterns [
+    { CLAM_MACRO = "^Heuristics\\.OLE2\\.ContainsMacros"; },
+    { CLAM_UNOFFICIAL_MALWARE = "([Mm]alware|[Tt]rojan|[Rr]ogue|[Hh]acking[Tt]eam|[Ss]helter|[Ee]icar).*\\.UNOFFICIAL$"; },
+    { CLAM_UNOFFICIAL = "\\.UNOFFICIAL$"; }
+  ]
 }
 <% else -%>
 enabled = false;

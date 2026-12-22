@@ -1,0 +1,19 @@
+# Written by the deploy; changes made here are lost with the next one.
+<% if model.virus_scan -%>
+group "antivirus" {
+  symbols {
+    "CLAM_UNOFFICIAL" {
+      weight = <%= CloudModel::Services::Mail::EXTRA_SIGNATURE_SCORE %>;
+      description = "Found by signatures that are not the official ones";
+    }
+    "CLAM_UNOFFICIAL_MALWARE" {
+      weight = <%= CloudModel::Services::Mail::EXTRA_SIGNATURE_SCORE %>;
+      description = "Malware by signatures that are not the official ones";
+    }
+    "CLAM_MACRO" {
+      weight = <%= CloudModel::Services::Mail::MACRO_SCORE %>;
+      description = "An Office document that carries macros";
+    }
+  }
+}
+<% end -%>

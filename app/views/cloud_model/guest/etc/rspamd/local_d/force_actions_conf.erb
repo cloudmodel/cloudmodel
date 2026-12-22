@@ -1,0 +1,11 @@
+# Written by the deploy; changes made here are lost with the next one.
+<% if model.virus_scan -%>
+rules {
+  # a message with a virus is refused, whatever its score
+  VIRUS {
+    action = "reject";
+    expression = "CLAM_VIRUS | CLAM_UNOFFICIAL_MALWARE";
+    message = "Message refused: it carries a virus";
+  }
+}
+<% end -%>

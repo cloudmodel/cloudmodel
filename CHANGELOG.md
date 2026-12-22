@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A mail service is stricter about what mail carries.** With the filter,
+  mail with a file that runs on a double click (`blocked_attachments`, a
+  list of extensions with a default; as an attachment or inside an
+  archive) is refused and the sender told which kind of file it was. With
+  the virus scan, an Office document that carries macros counts towards
+  junk (`macro_alert`, on by default), and `extra_signatures` (off by
+  default) fetches signatures beyond the official ones (Sanesecurity,
+  kept fresh by fangfrisch): what they call malware is refused like a
+  virus, their phishing and junk findings count towards junk. The scanner
+  no longer forces the refusal itself; `force_actions.conf` refuses what
+  is a virus.
 - **A mail service looks at the network around it** (three switches, all on
   by default, so a redeploy of an existing mail guest changes it):
   `local_resolver` gives the guest a resolver of its own (unbound) that

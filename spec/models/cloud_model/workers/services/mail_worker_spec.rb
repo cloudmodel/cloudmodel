@@ -337,6 +337,40 @@ describe CloudModel::Workers::Services::MailWorker do
         subject.write_config
       end
 
+      it 'should tell the scanner to name documents with macros, under the name the distribution keeps' do
+        model.virus_scan = true
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "sed -i -e '/^AlertOLE2Macros /d' -e '/^OLE2BlockMacros /d' /etc/clamav/clamd.conf && echo 'OLE2BlockMacros true' >> /etc/clamav/clamd.conf", anything)
+        subject.write_config
+      end
+
+      it 'should tell the scanner to leave macros alone when they are not to count' do
+        model.virus_scan = true
+        model.macro_alert = false
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /echo 'OLE2BlockMacros false' >> \/etc\/clamav\/clamd.conf\z/, anything)
+        subject.write_config
+      end
+
+      it 'should fetch no extra signatures unless asked' do
+        model.virus_scan = true
+        expect(subject).not_to receive(:chroot!).with(anything, /fangfrisch/, anything)
+        expect(subject).not_to receive(:render_to_guest).with(/fangfrisch/, any_args)
+        subject.write_config
+      end
+
+      it 'should set up the updater of the extra signatures with its state and its timer' do
+        model.virus_scan = true
+        model.extra_signatures = true
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', /\Adpkg -s fangfrisch .*apt-get install -y fangfrisch\)\z/, anything)
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/fangfrisch.conf', '/etc/fangfrisch.conf', 0644, { guest: guest, model: model })
+        expect(subject).to receive(:chroot!).with('/var/lib/lxc/test/rootfs', "mkdir -p /var/lib/fangfrisch && chown clamav:clamav /var/lib/fangfrisch && chmod 770 /var/lib/fangfrisch && (test -e /var/lib/fangfrisch/db.sqlite || runuser -u clamav -- fangfrisch --conf /etc/fangfrisch.conf initdb) && mkdir -p /etc/systemd/system/timers.target.wants && ln -sf /usr/lib/systemd/system/fangfrisch.timer /etc/systemd/system/timers.target.wants/", anything)
+        subject.write_config
+      end
+
+      it 'should write the rules of the filter for blocked attachments' do
+        expect(subject).to receive(:render_to_guest).with('/cloud_model/guest/etc/rspamd/rspamd.local.lua', '/etc/rspamd/rspamd.local.lua', 0644, { guest: guest, model: model })
+        subject.write_config
+      end
+
       it 'should not touch the signatures without the virus scan' do
         expect(subject).not_to receive(:chroot!).with(anything, /clamav/, anything)
         expect(subject).not_to receive(:render_to_guest).with(/clamav-seed/, any_args)

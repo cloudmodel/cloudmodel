@@ -990,4 +990,39 @@ describe CloudModel::Services::Mail do
       expect(subject.resolv_conf.lines.reject { |line| line.start_with?('#') }).to eq ["nameserver 127.0.0.1\n", "nameserver 192.0.2.53\n", "nameserver 198.51.100.53\n", "options edns0 trust-ad timeout:2\n"]
     end
   end
+
+  describe 'what mail may carry' do
+    it { expect(subject).to have_field(:extra_signatures).of_type(Mongoid::Boolean).with_default_value_of(false) }
+    it { expect(subject).to have_field(:macro_alert).of_type(Mongoid::Boolean).with_default_value_of(true) }
+    it { expect(subject).to have_field(:blocked_attachments).of_type(Array) }
+
+    it 'should fetch extra signatures and look for macros with the virus scan only' do
+      subject.extra_signatures = true
+      expect(subject.extra_signatures?).to eq false
+      expect(subject.macro_alert?).to eq false
+      subject.virus_scan = true
+      expect(subject.extra_signatures?).to eq true
+      expect(subject.macro_alert?).to eq true
+      subject.spam_filter = false
+      expect(subject.extra_signatures?).to eq false
+      expect(subject.macro_alert?).to eq false
+    end
+
+    it 'should block what runs on a double click by default, each service with a list of its own' do
+      expect(subject.blocked_extensions).to include('exe', 'scr', 'js', 'vbs', 'lnk', 'iso')
+      expect(subject.blocked_extensions).not_to include('pdf', 'zip', 'docx', 'docm', 'xlsm')
+      subject.blocked_attachments << 'zip'
+      expect(CloudModel::Services::Mail.new.blocked_extensions).not_to include 'zip'
+    end
+
+    it 'should take extensions as people write them and nothing that is none' do
+      subject.blocked_attachments = ['.EXE', 'scr', '', 'exe']
+      expect(subject.blocked_extensions).to eq %w[exe scr]
+      subject.valid?
+      expect(subject.errors[:blocked_attachments]).to be_empty
+      subject.blocked_attachments = ['exe', '"] = true, os.execute("x")']
+      subject.valid?
+      expect(subject.errors[:blocked_attachments].first).to start_with 'holds what is no file extension'
+    end
+  end
 end

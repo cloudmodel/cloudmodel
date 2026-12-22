@@ -477,8 +477,76 @@ RSpec.describe 'mail guest templates', type: :view do
       model.virus_scan = true
       conf = render_template('rspamd/local_d/antivirus_conf')
       expect(conf).to include 'servers = "/run/clamav/clamd.ctl";'
-      expect(conf).to include 'action = "reject";'
       expect(conf).not_to include 'enabled = false'
+      # the scanner's word alone forces nothing: what is refused says force_actions.conf
+      expect(conf).not_to match(/^\s*action\s*=/)
+      expect(render_template('rspamd/local_d/force_actions_conf')).to include %(action = "reject";\n    expression = "CLAM_VIRUS | CLAM_UNOFFICIAL_MALWARE";)
+    end
+
+    it 'refuses nothing by the scanner without the virus scan' do
+      expect(render_template('rspamd/local_d/force_actions_conf')).not_to include 'rules'
+      expect(render_template('rspamd/local_d/groups_conf')).not_to include 'group'
+    end
+
+    it 'tells apart what the scanner finds by its name, in this order' do
+      model.virus_scan = true
+      conf = render_template('rspamd/local_d/antivirus_conf')
+      names = conf.scan(/\{ (CLAM_\w+) = "(.*)"; \}/)
+      expect(names.map(&:first)).to eq %w[CLAM_MACRO CLAM_UNOFFICIAL_MALWARE CLAM_UNOFFICIAL]
+      patterns = names.to_h { |name, pattern| [name, Regexp.new(pattern.gsub('\\\\', '\\'))] }
+      first = ->(found) { names.map(&:first).detect { |name| patterns[name].match?(found) } }
+      expect(first.call('Heuristics.OLE2.ContainsMacros.VBA')).to eq 'CLAM_MACRO'
+      expect(first.call('Sanesecurity.Malware.28845.XlsHeur.UNOFFICIAL')).to eq 'CLAM_UNOFFICIAL_MALWARE'
+      expect(first.call('winnow.trojan.12.UNOFFICIAL')).to eq 'CLAM_UNOFFICIAL_MALWARE'
+      expect(first.call('winnow.images.test.eicar.com.UNOFFICIAL')).to eq 'CLAM_UNOFFICIAL_MALWARE'
+      expect(first.call('Sanesecurity.Phishing.Fake.30934.UNOFFICIAL')).to eq 'CLAM_UNOFFICIAL'
+      expect(first.call('Sanesecurity.Junk.5021.UNOFFICIAL')).to eq 'CLAM_UNOFFICIAL'
+      expect(first.call('Win.Trojan.Agent-1234')).to be_nil
+      expect(first.call('Eicar-Test-Signature')).to be_nil
+    end
+
+    it 'weighs what counts towards junk' do
+      model.virus_scan = true
+      conf = render_template('rspamd/local_d/groups_conf')
+      expect(conf).to match(/"CLAM_UNOFFICIAL" \{\n      weight = 6\.0;/)
+      expect(conf).to match(/"CLAM_MACRO" \{\n      weight = 4\.0;/)
+    end
+
+    it 'fetches the extra signatures from Sanesecurity and tells the scanner' do
+      conf = render_template('fangfrisch_conf')
+      expect(conf).to include "db_url = sqlite:////var/lib/fangfrisch/db.sqlite\nlocal_directory = /var/lib/clamav\n"
+      expect(conf).to include 'on_update_exec = clamdscan --reload'
+      expect(conf.scan(/^\[(\w+)\]/).flatten).to eq %w[DEFAULT sanesecurity]
+    end
+  end
+
+  describe 'blocked attachments' do
+    it 'refuses mail with a file of the kinds, as an attachment or in an archive' do
+      rules = render_template('rspamd/rspamd_local_lua')
+      expect(rules).to include %(["exe"] = true,)
+      expect(rules).to include %(["js"] = true,)
+      expect(rules).not_to include '&quot;'
+      expect(rules).to include "name = 'BLOCKED_ATTACHMENT'"
+      expect(rules).to include 'part:get_archive()'
+      expect(rules).to include "task:set_pre_result('reject', 'Message refused: files of the kind .' .. found .. ' are not taken', 'blocked_attachment')"
+    end
+
+    it 'takes the kinds as they are written in the service' do
+      model.blocked_attachments = ['.EXE', 'scr', '']
+      rules = render_template('rspamd/rspamd_local_lua')
+      expect(rules.scan(/\["(\w+)"\] = true/).flatten).to eq %w[exe scr]
+    end
+
+    it 'writes nothing into the rules that is no extension' do
+      model.blocked_attachments = ['exe', '"] = true, os.execute("x")']
+      rules = render_template('rspamd/rspamd_local_lua')
+      expect(rules).not_to include 'os.execute'
+      expect(rules.scan(/\["(\w+)"\] = true/).flatten).to eq %w[exe]
+    end
+
+    it 'blocks nothing with an empty list' do
+      model.blocked_attachments = []
+      expect(render_template('rspamd/rspamd_local_lua')).not_to include 'register_symbol'
     end
   end
 

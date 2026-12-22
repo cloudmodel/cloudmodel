@@ -1,0 +1,12 @@
+# Written by the deploy of the mail service. Signatures beyond the official
+# ones, fetched by a timer and put beside them; the scanner is told to
+# read them again after a change.
+[DEFAULT]
+db_url = sqlite:///<%= CloudModel::Services::Mail::SIGNATURE_UPDATER_DIR %>/db.sqlite
+local_directory = <%= CloudModel::Services::Mail::SIGNATURE_DIR %>
+max_size = 10MB
+on_update_exec = clamdscan --reload
+on_update_timeout = 60
+
+[sanesecurity]
+enabled = yes

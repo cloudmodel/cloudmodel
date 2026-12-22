@@ -16,7 +16,7 @@ module CloudModel
         # Postfix lookup tables, compiled with postmap after rendering.
         TABLES = %w[vmailbox virtual sender_login].freeze
         # rspamd settings below /etc/rspamd/local.d.
-        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf options.inc].freeze
+        RSPAMD_SETTINGS = %w[worker-proxy.inc actions.conf greylist.conf milter_headers.conf redis.conf dkim_signing.conf antivirus.conf ratelimit.conf options.inc force_actions.conf groups.conf].freeze
 
         def write_config
           comment_sub_step "Config mail server #{@model.effective_hostname} (#{@model.domains.size} domains, #{@model.mailboxes.size} mailboxes)"
@@ -240,6 +240,8 @@ module CloudModel
             render_to_guest "/cloud_model/guest/etc/rspamd/local.d/#{file}", "/etc/rspamd/local.d/#{file}", 0644, locals
           end
 
+          render_to_guest "/cloud_model/guest/etc/rspamd/rspamd.local.lua", CloudModel::Services::Mail::FILTER_RULES, 0644, locals
+
           if @model.virus_scan
             # The updater daemon keeps the signatures fresh. The distribution
             # enables a daily one-shot update beside it, which fails as long as
@@ -253,6 +255,10 @@ module CloudModel
             chroot! @guest.deploy_path, "rm -rf #{mail::SIGNATURE_SEED_DIR} && cp -al #{mail::SIGNATURE_DIR} #{mail::SIGNATURE_SEED_DIR}", "Failed to keep the signatures of the template"
             render_to_guest "/cloud_model/guest/etc/systemd/system/clamav-seed.service", "/etc/systemd/system/clamav-seed.service", 0644, locals
             chroot! @guest.deploy_path, "ln -sf /etc/systemd/system/clamav-seed.service /etc/systemd/system/multi-user.target.wants/", "Failed to enable the seeding of the signatures"
+            # the name the distribution writes the switch under, so its package scripts keep it
+            macros = @model.macro_alert? ? 'true' : 'false'
+            chroot! @guest.deploy_path, "sed -i -e '/^AlertOLE2Macros /d' -e '/^OLE2BlockMacros /d' /etc/clamav/clamd.conf && echo 'OLE2BlockMacros #{macros}' >> /etc/clamav/clamd.conf", "Failed to tell the scanner about macros"
+            write_extra_signatures if @model.extra_signatures?
           end
 
           dkim_dir = CloudModel::Services::Mail::DKIM_DIR
@@ -266,6 +272,18 @@ module CloudModel
           render_to_guest "/cloud_model/guest/etc/dovecot/sieve/spam.sieve", "/etc/dovecot/sieve/spam.sieve", 0644, locals
           chroot! @guest.deploy_path, "sievec /etc/dovecot/sieve/spam.sieve", "Failed to compile the junk rule"
           write_junk_learning if @model.junk_learning?
+        end
+
+        # Signatures beyond the official ones: the updater of the
+        # distribution, its settings and its state, which the unit keeps
+        # as the user of the scanner. Its timer starts by the settings.
+        def write_extra_signatures
+          mail = CloudModel::Services::Mail
+          chroot! @guest.deploy_path, "dpkg -s fangfrisch >/dev/null 2>&1 || (export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y fangfrisch)", "Failed to install the updater of the extra signatures"
+          render_to_guest "/cloud_model/guest/etc/fangfrisch.conf", mail::SIGNATURE_UPDATER_CONFIG, 0644, guest: @guest, model: @model
+          chroot! @guest.deploy_path, "mkdir -p #{mail::SIGNATURE_UPDATER_DIR} && chown clamav:clamav #{mail::SIGNATURE_UPDATER_DIR} && chmod 770 #{mail::SIGNATURE_UPDATER_DIR} && " \
+            "(test -e #{mail::SIGNATURE_UPDATER_DIR}/db.sqlite || runuser -u clamav -- fangfrisch --conf #{mail::SIGNATURE_UPDATER_CONFIG} initdb) && " \
+            "mkdir -p /etc/systemd/system/timers.target.wants && ln -sf /usr/lib/systemd/system/fangfrisch.timer /etc/systemd/system/timers.target.wants/", "Failed to set up the updater of the extra signatures"
         end
 
         # The filter learns from what users move: two rules Dovecot runs on

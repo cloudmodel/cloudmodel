@@ -1,0 +1,48 @@
+-- Written by the deploy; changes made here are lost with the next one.
+<% if model.blocked_extensions_for_rules.any? -%>
+-- No mail carries what runs on a double click, as an attachment or inside
+-- an archive: it is refused, and the sender is told which file it was about.
+local blocked = {
+<% model.blocked_extensions_for_rules.each_slice(8) do |extensions| -%>
+  <%== extensions.map { |ext| %(["#{ext}"] = true,) }.join(' ') %>
+<% end -%>
+}
+
+local function blocked_extension(name)
+  if not name then
+    return nil
+  end
+  local ext = tostring(name):lower():match('%.([%w_-]+)[%s%.]*$')
+  if ext and blocked[ext] then
+    return ext
+  end
+  return nil
+end
+
+rspamd_config:register_symbol({
+  name = 'BLOCKED_ATTACHMENT',
+  type = 'normal',
+  score = 0.0,
+  group = 'attachments',
+  description = 'Carries a file of a kind no mail may carry',
+  callback = function(task)
+    for _, part in ipairs(task:get_parts() or {}) do
+      local found = blocked_extension(part:get_filename())
+      if not found and part:is_archive() then
+        local archive = part:get_archive()
+        for _, file in ipairs(archive and archive:get_files() or {}) do
+          found = blocked_extension(file)
+          if found then
+            break
+          end
+        end
+      end
+      if found then
+        task:set_pre_result('reject', 'Message refused: files of the kind .' .. found .. ' are not taken', 'blocked_attachment')
+        return true, 1.0, found
+      end
+    end
+    return false
+  end,
+})
+<% end -%>
