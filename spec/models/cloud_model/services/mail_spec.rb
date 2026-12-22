@@ -647,7 +647,7 @@ describe CloudModel::Services::Mail do
 
     it 'should be healthy when both ports answer' do
       allow(subject).to receive(:monitoring_tcp_open?).and_return true
-      expect(subject.service_status).to eq(healthy: true)
+      expect(subject.service_status).to eq(healthy: true, 'storage' => { 'volume' => false, 'backups' => false })
       expect(subject.ready?).to eq true
     end
 
@@ -665,7 +665,18 @@ describe CloudModel::Services::Mail do
       allow(subject).to receive(:monitoring_tcp_open?).and_return true
       allow(subject).to receive(:guest_status).and_return('queue' => { 'size' => 2 })
       subject.reputation = { 'confirmed' => true, 'listed' => [] }
-      expect(subject.service_status).to eq(healthy: true, 'queue' => { 'size' => 2 }, 'reputation' => { 'confirmed' => true, 'listed' => [] })
+      allow(subject).to receive(:storage_status).and_return('storage' => { 'volume' => true, 'backups' => true })
+      expect(subject.service_status).to eq(healthy: true, 'queue' => { 'size' => 2 }, 'reputation' => { 'confirmed' => true, 'listed' => [] }, 'storage' => { 'volume' => true, 'backups' => true })
+    end
+
+    it 'should say whether the mail lies on a volume of its own, and whether that has backups' do
+      expect(subject.storage_status).to eq('storage' => { 'volume' => false, 'backups' => false })
+      guest.lxd_custom_volumes.build mount_point: 'var/lib/redis', has_backups: true
+      expect(subject.storage_status).to eq('storage' => { 'volume' => false, 'backups' => false })
+      volume = guest.lxd_custom_volumes.build mount_point: 'var/vmail'
+      expect(subject.storage_status).to eq('storage' => { 'volume' => true, 'backups' => false })
+      volume.has_backups = true
+      expect(subject.storage_status).to eq('storage' => { 'volume' => true, 'backups' => true })
     end
   end
 

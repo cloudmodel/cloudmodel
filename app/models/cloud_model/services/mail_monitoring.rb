@@ -81,9 +81,18 @@ module CloudModel
           return { key: :not_reachable, error: "No answer on #{closed.map { |name, port| "#{name} (#{port})" }.join(' and ')}", severity: :critical }
         end
 
-        { healthy: true }.merge(guest_status).merge(reputation_status)
+        { healthy: true }.merge(guest_status).merge(reputation_status).merge(storage_status)
       rescue Exception => e
         { key: :not_reachable, error: "#{e.class}\n\n#{e}", severity: :critical }
+      end
+
+      # Where the mail lies: on a volume of its own it outlives a deploy of
+      # the guest, and only a volume has backups.
+      # @return [Hash] `'storage' => { 'volume', 'backups' }`
+      def storage_status
+        mount = self.class::VMAIL_DIR.delete_prefix('/')
+        volume = guest.lxd_custom_volumes.detect { |candidate| candidate.mount_point.to_s.delete_prefix('/') == mount }
+        { 'storage' => { 'volume' => !volume.nil?, 'backups' => volume&.has_backups ? true : false } }
       end
 
       # What the guest says about its mail: see {STATUS_SCRIPT}.

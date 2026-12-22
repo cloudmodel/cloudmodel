@@ -12,6 +12,14 @@ module CloudModel
           }
           return unless data.is_a?(Hash) && data[:healthy]
 
+          if (storage = data['storage'])
+            do_check :mail_volume, 'Mail lies on a volume of its own', { critical: !storage['volume'] },
+              message: "The mailboxes lie in the container: the next deploy of the guest starts without them. Give the guest a volume at #{CloudModel::Services::Mail::VMAIL_DIR}"
+            if storage['volume']
+              do_check :mail_backups, 'Mail volume has backups', { warning: !storage['backups'] }, message: 'The volume of the mailboxes has no backups'
+            end
+          end
+
           if (down = data['units_down'])
             do_check :units_down, 'Units running', { critical: down.any? }, message: "Not running: #{down.join(', ')}", value: down.join(', ')
           end

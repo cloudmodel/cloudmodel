@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The monitoring of a mail service looks at where the mail lies**: critical
+  when the mailboxes are not on a volume of their own (`mail_volume`: the
+  next deploy of the guest would start without them), a warning when that
+  volume has no backups (`mail_backups`). How one mailbox is brought back
+  from a backup without rolling the volume back is written down in the
+  project notes.
 - **A mail service is stricter about what mail carries.** With the filter,
   mail with a file that runs on a double click (`blocked_attachments`, a
   list of extensions with a default; as an attachment or inside an

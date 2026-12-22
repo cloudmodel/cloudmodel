@@ -80,6 +80,28 @@ describe CloudModel::Monitoring::Services::MailChecks do
     end
   end
 
+  describe 'storage' do
+    it 'should be critical about mail that lies in the container, and ask no more' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'storage' => { 'volume' => false, 'backups' => false })
+      subject.check
+      expect(subject).to have_received(:do_check).with(:mail_volume, anything, { critical: true }, hash_including(:message))
+      expect(subject).not_to have_received(:do_check).with(:mail_backups, any_args)
+    end
+
+    it 'should warn about a mail volume without backups' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'storage' => { 'volume' => true, 'backups' => false })
+      subject.check
+      expect(subject).to have_received(:do_check).with(:mail_volume, anything, { critical: false }, anything)
+      expect(subject).to have_received(:do_check).with(:mail_backups, anything, { warning: true }, anything)
+    end
+
+    it 'should be content with a volume that has backups' do
+      allow(subject).to receive(:data).and_return(healthy: true, 'storage' => { 'volume' => true, 'backups' => true })
+      subject.check
+      expect(subject).to have_received(:do_check).with(:mail_backups, anything, { warning: false }, anything)
+    end
+  end
+
   describe 'tls policy' do
     it 'should say nothing without a policy' do
       allow(subject).to receive(:data).and_return(healthy: true, 'reputation' => { 'confirmed' => true, 'listed' => [] })
